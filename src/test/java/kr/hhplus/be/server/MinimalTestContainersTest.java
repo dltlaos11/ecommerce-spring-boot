@@ -1,5 +1,8 @@
 package kr.hhplus.be.server;
 
+import org.springframework.context.annotation.Import;
+
+import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
@@ -26,6 +29,7 @@ import kr.hhplus.be.server.product.repository.ProductRepository;
  * TestContainers 설정이 올바른지 검증합니다.
  */
 @SpringBootTest
+@Import(TestcontainersConfiguration.class)
 @Testcontainers
 @ActiveProfiles("test")
 @DisplayName("최소한의 TestContainers 검증")

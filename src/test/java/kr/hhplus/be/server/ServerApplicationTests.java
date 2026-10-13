@@ -1,5 +1,8 @@
 package kr.hhplus.be.server;
 
+import org.springframework.context.annotation.Import;
+
+import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -13,6 +16,7 @@ import org.testcontainers.containers.MySQLContainer;
  * - @Import 제거 (자동 감지)
  */
 @SpringBootTest
+@Import(TestcontainersConfiguration.class)
 // @Testcontainers
 @ActiveProfiles("test")
 class ServerApplicationTests {

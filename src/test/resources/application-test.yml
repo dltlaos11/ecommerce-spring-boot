@@ -26,6 +26,12 @@ spring:
   transaction:
     default-timeout: 30
 
+  # Kafka: 테스트 환경에는 브로커가 없으므로 리스너 자동 기동 비활성화
+  kafka:
+    bootstrap-servers: localhost:9092
+    listener:
+      auto-startup: false
+
   # Jackson 설정 (JSON 처리)
   jackson:
     default-property-inclusion: NON_NULL
@@ -40,6 +46,15 @@ logging:
     com.zaxxer.hikari: WARN
     com.mysql: WARN
     root: WARN
+
+# Kafka 토픽/컨슈머 그룹 (placeholder 해석용 - 리스너는 auto-startup: false로 기동 안 함)
+kafka:
+  topics:
+    coupon-issue: "coupon-issue"
+    order-completed: "order-completed"
+  consumer-groups:
+    coupon-issue: "coupon-issue-consumer-group"
+    data-platform: "data-platform-consumer-group"
 
 # TestContainers 설정
 testcontainers:

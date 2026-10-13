@@ -1,5 +1,8 @@
 package kr.hhplus.be.server.ranking.integration;
 
+import org.springframework.context.annotation.Import;
+
+import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import kr.hhplus.be.server.order.event.OrderCompletedEvent;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
@@ -28,6 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Redis TestContainer와 함께 실제 Redis 동작을 검증
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
 @Testcontainers
 @Transactional

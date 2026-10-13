@@ -1,5 +1,8 @@
 package kr.hhplus.be.server;
 
+import org.springframework.context.annotation.Import;
+
+import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
@@ -33,6 +36,7 @@ import kr.hhplus.be.server.product.repository.ProductRepository;
  * 3. count() -> findAll().size()
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration.class)
 @Testcontainers
 @ActiveProfiles("test")
 @DisplayName("TestContainers 호환성 문제 해결 테스트")

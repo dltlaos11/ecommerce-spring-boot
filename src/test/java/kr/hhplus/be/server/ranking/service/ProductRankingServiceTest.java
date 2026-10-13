@@ -82,7 +82,9 @@ class ProductRankingServiceTest {
         ZSetOperations.TypedTuple<Object> tuple2 = 
                 ZSetOperations.TypedTuple.of("1002", 8.0);
         
-        Set<ZSetOperations.TypedTuple<Object>> mockRankings = Set.of(tuple1, tuple2);
+        // Set.of는 순회 순서가 JVM마다 랜덤 → 실제 Redis처럼 랭킹 순서를 보존해야 함
+        Set<ZSetOperations.TypedTuple<Object>> mockRankings = new java.util.LinkedHashSet<>(
+                java.util.List.of(tuple1, tuple2));
         
         when(zSetOperations.reverseRangeWithScores(dailyKey, 0, limit - 1))
                 .thenReturn(mockRankings);

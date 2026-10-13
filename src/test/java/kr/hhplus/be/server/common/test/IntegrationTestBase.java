@@ -1,5 +1,8 @@
 package kr.hhplus.be.server.common.test;
 
+import org.springframework.context.annotation.Import;
+
+import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import java.time.Duration;
 import java.util.Map;
 
@@ -28,6 +31,7 @@ import jakarta.persistence.EntityManager;
  * - 에러 진단 기능 강화
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
 @Testcontainers
 @TestPropertySource(properties = {
