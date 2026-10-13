@@ -26,7 +26,7 @@ public class DltMonitoringConsumer {
     public void handleCouponIssueDlt(
             @Payload Object failedMessage,
             @Header(name = KafkaHeaders.RECEIVED_TOPIC) String topic,
-            @Header(name = KafkaHeaders.RECEIVED_KEY) String key,
+            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key,
             @Header(name = KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(name = KafkaHeaders.OFFSET) long offset) {
 
@@ -52,7 +52,7 @@ public class DltMonitoringConsumer {
     public void handleOrderCompletedDlt(
             @Payload Object failedMessage,
             @Header(name = KafkaHeaders.RECEIVED_TOPIC) String topic,
-            @Header(name = KafkaHeaders.RECEIVED_KEY) String key,
+            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key,
             @Header(name = KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(name = KafkaHeaders.OFFSET) long offset) {
 

@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
 import kr.hhplus.be.server.coupon.event.CouponIssueEvent;
 import kr.hhplus.be.server.coupon.repository.UserCouponRepository;
+import kr.hhplus.be.server.coupon.service.RedisCouponService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -28,6 +29,12 @@ import lombok.extern.slf4j.Slf4j;
 public class CouponIssueConsumer {
 
     private final UserCouponRepository userCouponRepository;
+
+    /**
+     * 요청 상태(coupon:request:*) 전이용.
+     * DB 영속화 후 COMPLETED로 바꿔주지 않으면 폴링 API가 영원히 PENDING을 반환한다.
+     */
+    private final RedisCouponService redisCouponService;
 
     /**
      * 쿠폰 발급 이벤트 처리
@@ -54,6 +61,10 @@ public class CouponIssueConsumer {
             if (isAlreadyIssued(event.couponId(), event.userId())) {
                 log.info("⚠️ 이미 발급된 쿠폰 스킵: couponId={}, userId={}, eventId={}",
                         event.couponId(), event.userId(), event.eventId());
+
+                // 재처리(재시도/오프셋 리셋)로 들어온 중복도 요청 상태는 완료로 맞춘다.
+                // 스킵하고 그냥 반환하면 클라이언트가 PENDING에 갇힌다.
+                markCompletedQuietly(event, findIssuedCouponId(event));
                 return; // 자동 커밋으로 처리됨
             }
 
@@ -65,7 +76,10 @@ public class CouponIssueConsumer {
                     "userCouponId={}, couponId={}, userId={}, eventId={}",
                     savedUserCoupon.getId(), event.couponId(), event.userId(), event.eventId());
 
-            // 3단계: 처리 완료 로그 (모니터링용)
+            // 3단계: 요청 상태를 COMPLETED로 전이 (폴링 API가 완료를 볼 수 있게)
+            markCompletedQuietly(event, savedUserCoupon.getId());
+
+            // 4단계: 처리 완료 로그 (모니터링용)
             logProcessingMetrics(event, partition, offset);
 
             // 성공 시 자동 커밋으로 처리 (Spring Boot 기본 방식)
@@ -74,6 +88,16 @@ public class CouponIssueConsumer {
             log.error("💥 쿠폰 발급 처리 실패: " +
                     "eventId={}, couponId={}, userId={}, partition={}, offset={}",
                     event.eventId(), event.couponId(), event.userId(), partition, offset, e);
+
+            // 클라이언트가 PENDING에 무한정 갇히지 않도록 실패를 남긴다.
+            // 재시도로 이후 성공하면 COMPLETED로 다시 덮인다.
+            if (event.requestId() != null) {
+                try {
+                    redisCouponService.markRequestFailed(event.requestId(), "쿠폰 발급 처리에 실패했습니다.");
+                } catch (Exception statusError) {
+                    log.warn("실패 상태 기록 실패: requestId={}", event.requestId(), statusError);
+                }
+            }
 
             // Spring Kafka의 기본 재시도 메커니즘에 의해 자동 재시도
             // 최종 실패 시 DLQ(Dead Letter Queue)로 이동 예정
@@ -89,6 +113,34 @@ public class CouponIssueConsumer {
      */
     private boolean isAlreadyIssued(Long couponId, Long userId) {
         return userCouponRepository.existsByUserIdAndCouponId(userId, couponId);
+    }
+
+    /**
+     * 요청 상태를 완료로 전이한다.
+     *
+     * 상태 갱신 실패가 쿠폰 발급 자체를 되돌리면 안 되므로 예외를 삼킨다.
+     * (DB 발급은 이미 확정된 사실이고, 여기서 예외를 던지면 Kafka 재시도로
+     *  이미 발급된 건이 계속 재처리된다)
+     */
+    private void markCompletedQuietly(CouponIssueEvent event, Long issuedCouponId) {
+        if (event.requestId() == null) {
+            return; // 상태 추적 대상이 아닌 이벤트
+        }
+        try {
+            redisCouponService.markRequestCompleted(event.requestId(), issuedCouponId);
+        } catch (Exception e) {
+            log.warn("요청 상태 갱신 실패(발급은 완료됨): requestId={}, userCouponId={}",
+                    event.requestId(), issuedCouponId, e);
+        }
+    }
+
+    /**
+     * 이미 발급된 건의 userCouponId를 조회한다. 없으면 null.
+     */
+    private Long findIssuedCouponId(CouponIssueEvent event) {
+        return userCouponRepository.findByUserIdAndCouponId(event.userId(), event.couponId())
+                .map(UserCoupon::getId)
+                .orElse(null);
     }
 
     /**

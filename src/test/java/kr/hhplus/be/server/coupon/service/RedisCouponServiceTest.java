@@ -13,7 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -34,7 +34,7 @@ import kr.hhplus.be.server.coupon.repository.CouponRepository;
 class RedisCouponServiceTest {
 
     @Mock
-    private RedisTemplate<String, Object> redisTemplate;
+    private StringRedisTemplate redisTemplate;
 
     @Mock
     private CouponRepository couponRepository;
@@ -43,13 +43,16 @@ class RedisCouponServiceTest {
     private ObjectMapper objectMapper;
 
     @Mock
-    private ValueOperations<String, Object> valueOperations;
+    private ValueOperations<String, String> valueOperations;
 
     @Mock
-    private SetOperations<String, Object> setOperations;
+    private SetOperations<String, String> setOperations;
 
     @Mock
-    private ZSetOperations<String, Object> zSetOperations;
+    private ZSetOperations<String, String> zSetOperations;
+
+    @Mock
+    private kr.hhplus.be.server.common.event.EventPublisher eventPublisher;
 
     @InjectMocks
     private RedisCouponService redisCouponService;
@@ -60,7 +63,7 @@ class RedisCouponServiceTest {
         // Given
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(redisTemplate.opsForSet()).thenReturn(setOperations);
-        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
+        // opsForZSet 스터빙 제거: Kafka 전환 후 발급 요청 경로는 ZSet 대기열을 쓰지 않음
 
         Long userId = 1L;
         Long couponId = 100L;
@@ -69,6 +72,7 @@ class RedisCouponServiceTest {
         // Redis 검증 Mock
         when(setOperations.isMember(anyString(), anyString())).thenReturn(false); // 중복 발급 아님
         when(valueOperations.get(anyString())).thenReturn("10"); // 재고 10개
+        when(setOperations.add(anyString(), anyString())).thenReturn(1L); // 발급 자격 선점 성공
         when(valueOperations.decrement(anyString())).thenReturn(9L); // 재고 차감 성공
 
         // ObjectMapper Mock
@@ -87,7 +91,8 @@ class RedisCouponServiceTest {
         verify(setOperations).isMember(contains("coupon:issued:"), eq("1"));
         verify(valueOperations).decrement(contains("coupon:stock:"));
         verify(setOperations).add(contains("coupon:issued:"), eq("1"));
-        verify(zSetOperations).add(eq("coupon:queue:processing"), anyString(), anyDouble());
+        // Kafka 전환 후: ZSet 대기열 직접 추가 대신 쿠폰 발급 이벤트를 발행한다
+        verify(eventPublisher).publishEvent(any(kr.hhplus.be.server.common.event.DomainEvent.class));
     }
 
     @Test
@@ -110,6 +115,9 @@ class RedisCouponServiceTest {
         // 이후 처리가 진행되지 않았는지 확인
         verify(valueOperations, never()).decrement(anyString());
         verify(zSetOperations, never()).add(anyString(), anyString(), anyDouble());
+        // 회귀 방지: 과거에는 롤백이 기존 사용자의 발급 기록을 SREM하고 재고를 INCR했다
+        verify(setOperations, never()).remove(anyString(), any());
+        verify(valueOperations, never()).increment(anyString());
     }
 
     @Test
@@ -131,6 +139,9 @@ class RedisCouponServiceTest {
                 .isInstanceOf(CouponExhaustedException.class);
 
         verify(valueOperations, never()).decrement(anyString());
+        // 회귀 방지: 아무것도 바꾸지 않은 요청이 재고를 늘리면 안 된다
+        verify(valueOperations, never()).increment(anyString());
+        verify(setOperations, never()).add(anyString(), anyString());
     }
 
     @Test
@@ -146,14 +157,62 @@ class RedisCouponServiceTest {
 
         when(setOperations.isMember(anyString(), anyString())).thenReturn(false);
         when(valueOperations.get(anyString())).thenReturn("5");
+        when(setOperations.add(anyString(), anyString())).thenReturn(1L);
         when(valueOperations.decrement(anyString())).thenReturn(-1L); // 재고 차감 후 음수
 
         // When & Then
         assertThatThrownBy(() -> redisCouponService.requestCouponIssueAsync(request))
                 .isInstanceOf(CouponExhaustedException.class);
 
-        // 롤백 처리 확인 (increment 호출이 2번: decrementStock과 rollbackRedisState)
-        verify(valueOperations, atLeast(1)).increment(anyString());
+        // 차감 보상(decrementStock)만 1번. 과거에는 롤백에서 한 번 더 INCR해 실패할 때마다 재고가 늘었다
+        verify(valueOperations, times(1)).increment(contains("coupon:stock:"));
+        // 이 요청이 선점한 발급 기록은 되돌린다
+        verify(setOperations).remove(contains("coupon:issued:"), eq("1"));
+    }
+
+    @Test
+    @DisplayName("같은 사용자의 동시 요청은 SADD 선점에서 한 건만 통과한다")
+    void requestCouponIssueAsync_ShouldRejectConcurrentDuplicate_WhenClaimFails() {
+        // Given: isMember 확인은 둘 다 통과했지만, 다른 요청이 먼저 SADD한 상황
+        when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+        AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(1L, 100L);
+
+        when(setOperations.isMember(anyString(), anyString())).thenReturn(false);
+        when(valueOperations.get(anyString())).thenReturn("5");
+        when(setOperations.add(anyString(), anyString())).thenReturn(0L); // 이미 존재
+
+        // When & Then
+        assertThatThrownBy(() -> redisCouponService.requestCouponIssueAsync(request))
+                .isInstanceOf(CouponAlreadyIssuedException.class);
+
+        verify(valueOperations, never()).decrement(anyString());
+        verify(valueOperations, never()).increment(anyString());
+        verify(setOperations, never()).remove(anyString(), any()); // 먼저 선점한 요청의 기록 보존
+    }
+
+    @Test
+    @DisplayName("Kafka 발행 실패 시 차감한 재고와 선점한 발급 기록을 모두 되돌린다")
+    void requestCouponIssueAsync_ShouldRollbackAll_WhenPublishFails() {
+        // Given
+        when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+        AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(1L, 100L);
+
+        when(setOperations.isMember(anyString(), anyString())).thenReturn(false);
+        when(valueOperations.get(anyString())).thenReturn("5");
+        when(setOperations.add(anyString(), anyString())).thenReturn(1L);
+        when(valueOperations.decrement(anyString())).thenReturn(4L);
+        doThrow(new RuntimeException("Kafka 장애")).when(eventPublisher).publishEvent(any());
+
+        // When & Then
+        assertThatThrownBy(() -> redisCouponService.requestCouponIssueAsync(request))
+                .isInstanceOf(RuntimeException.class);
+
+        verify(valueOperations, times(1)).increment(contains("coupon:stock:"));
+        verify(setOperations).remove(contains("coupon:issued:"), eq("1"));
     }
 
     @Test

@@ -14,7 +14,7 @@ import lombok.extern.slf4j.Slf4j;
  * 
  * - 주문 완료 이벤트를 Kafka로부터 수신
  * - 외부 데이터 플랫폼으로의 데이터 전송 시뮬레이션
- * - Consumer 멱등성 보장 및 에러 처리
+ * - 처리 실패 시 예외를 던져 재시도 (멱등성·DLT는 미구현)
  */
 @Slf4j
 @Component
@@ -27,10 +27,12 @@ public class DataPlatformConsumer {
      * - 처리 실패 시 자동 재시도 (Spring Kafka 기본 설정)
      * - 비즈니스 로직은 최대한 단순하게 유지
      */
+    // order-completed는 로드밸런싱을 위해 키 없이(null) 발행된다(KafkaEventPublisher.generatePartitionKey).
+    // 키 헤더를 필수로 받으면 메서드 호출 자체가 실패해, 재시도 후 모든 주문 이벤트가 버려진다.
     @KafkaListener(topics = "${kafka.topics.order-completed}", groupId = "${kafka.consumer-groups.data-platform}", concurrency = "${app.kafka.listeners.data-platform.concurrency:3}")
     public void handleOrderCompleted(
             @Payload OrderDataPlatformEvent event,
-            @Header(name = KafkaHeaders.RECEIVED_KEY) String key,
+            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key,
             @Header(name = KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(name = KafkaHeaders.OFFSET) long offset,
             @Header(name = "eventId", required = false) String eventId) {
@@ -39,12 +41,10 @@ public class DataPlatformConsumer {
                 eventId, event.orderId(), partition, offset);
 
         try {
-            // 중복 처리 체크 (실무에서는 Redis나 DB로 중복 체크)
-            if (isAlreadyProcessed(eventId, event.orderId())) {
-                log.info("⚠️ 이미 처리된 이벤트 스킵: eventId={}, orderId={}",
-                        eventId, event.orderId());
-                return;
-            }
+            // 멱등성(중복 처리 방지)은 아직 구현되지 않았다.
+            // Kafka는 at-least-once라 재시도·리밸런싱 시 같은 메시지가 다시 올 수 있으므로,
+            // 실제 외부 연동이라면 eventId 기준 중복 체크(Redis SETNX 또는 DB 유니크 키)가 필요하다.
+            // 과거의 Mock은 5% 확률로 무작위 스킵해, 정상 주문 이벤트가 실제로 누락됐다.
 
             // 외부 데이터 플랫폼으로 데이터 전송 시뮬레이션
             sendToDataPlatform(event);
@@ -59,8 +59,8 @@ public class DataPlatformConsumer {
             log.error("💥 데이터 플랫폼 처리 실패: eventId={}, orderId={}",
                     eventId, event.orderId(), e);
 
-            // Spring Kafka의 기본 재시도 메커니즘에 의해 자동 재시도
-            // 최종 실패 시 DLQ(Dead Letter Queue)로 이동
+            // DefaultErrorHandler가 재시도한다(1초 간격 3회).
+            // 주의: DLT가 설정돼 있지 않아 최종 실패 메시지는 로그만 남고 버려진다.
             throw new RuntimeException("데이터 플랫폼 처리 실패", e);
         }
     }
@@ -90,21 +90,6 @@ public class DataPlatformConsumer {
             Thread.currentThread().interrupt();
             throw new RuntimeException("API 호출 중단됨", e);
         }
-    }
-
-    /**
-     * 중복 처리 체크 (Mock 구현)
-     * 실무에서는 Redis나 데이터베이스로 구현
-     */
-    private boolean isAlreadyProcessed(String eventId, Long orderId) {
-        // Mock: 5% 확률로 중복 처리로 간주 (테스트용)
-        boolean isDuplicate = Math.random() < 0.05;
-
-        if (isDuplicate) {
-            log.info("🔄 중복 처리 시뮬레이션: eventId={}, orderId={}", eventId, orderId);
-        }
-
-        return isDuplicate;
     }
 
     /**

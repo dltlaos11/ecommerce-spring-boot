@@ -4,7 +4,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -38,7 +38,9 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class RedisCouponService {
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    // StringRedisTemplate: 카운터(DECR/INCR)는 순수 문자열 저장이 필수
+    // (JSON 직렬화기는 "10"처럼 따옴표가 붙어 Redis 정수 연산 불가)
+    private final StringRedisTemplate redisTemplate;
     private final CouponRepository couponRepository;
     private final ObjectMapper objectMapper;
     private final EventPublisher eventPublisher;
@@ -73,18 +75,30 @@ public class RedisCouponService {
         log.info("🎫 비동기 쿠폰 발급 요청: requestId={}, userId={}, couponId={}",
                 requestId, userId, couponId);
 
+        // 롤백은 "실제로 수행된 단계"만 되돌린다.
+        // 과거에는 모든 실패에서 INCR + SREM을 실행해, 중복 요청이 기존 발급 기록을 지우고
+        // 재고 소진 요청마다 재고가 1씩 늘어나는(10 → 0 → 20) 문제가 있었다.
+        boolean claimed = false;
+        boolean decremented = false;
+
         try {
-            // 1단계: Redis 기반 빠른 검증
+            // 1단계: Redis 기반 빠른 검증 (읽기 전용 - 대부분의 거절을 쓰기 없이 걸러낸다)
             validateFromRedis(userId, couponId);
 
-            // 2단계: 재고 확인 및 차감 (원자적 연산)
+            // 2단계: 발급 자격 선점 (SADD 반환값으로 원자적 중복 판정)
+            // isMember 확인과 SADD 사이에 같은 사용자의 동시 요청이 끼어드는 경쟁을 막는다.
+            if (!claimIssuance(userId, couponId)) {
+                log.warn("❌ 중복 발급 방지(동시 요청): userId={}, couponId={}", userId, couponId);
+                throw new CouponAlreadyIssuedException(ErrorCode.COUPON_ALREADY_ISSUED);
+            }
+            claimed = true;
+
+            // 3단계: 재고 차감 (원자적 연산)
             if (!decrementStock(couponId)) {
                 log.warn("❌ 쿠폰 재고 소진: couponId={}", couponId);
                 throw new CouponExhaustedException(ErrorCode.COUPON_EXHAUSTED);
             }
-
-            // 3단계: 중복 발급 방지를 위해 Redis Set에 추가
-            markAsIssued(userId, couponId);
+            decremented = true;
 
             // 4단계: Kafka로 쿠폰 발급 이벤트 발행 (즉시 발행)
             CouponIssueEvent couponIssueEvent = CouponIssueEvent.create(couponId, userId, requestId);
@@ -103,8 +117,8 @@ public class RedisCouponService {
         } catch (Exception e) {
             log.error("❌ 쿠폰 발급 요청 실패: requestId={}, error={}", requestId, e.getMessage());
 
-            // 실패 시 롤백
-            rollbackRedisState(userId, couponId);
+            // 실패 시 수행된 단계만 롤백
+            rollbackRedisState(userId, couponId, claimed, decremented);
 
             AsyncCouponIssueResponse failedResponse = AsyncCouponIssueResponse.failed(
                     requestId, requestedAt, LocalDateTime.now(), e.getMessage());
@@ -119,7 +133,7 @@ public class RedisCouponService {
      */
     public AsyncCouponIssueResponse getRequestStatus(String requestId) {
         try {
-            String statusJson = (String) redisTemplate.opsForValue().get(REQUEST_STATUS_KEY + requestId);
+            String statusJson = redisTemplate.opsForValue().get(REQUEST_STATUS_KEY + requestId);
 
             if (statusJson == null) {
                 throw new IllegalArgumentException("존재하지 않는 요청 ID입니다: " + requestId);
@@ -130,6 +144,42 @@ public class RedisCouponService {
         } catch (JsonProcessingException e) {
             log.error("요청 상태 역직렬화 실패: requestId={}", requestId, e);
             throw new RuntimeException("요청 상태 조회 중 오류가 발생했습니다.");
+        }
+    }
+
+    /**
+     * 요청 상태를 완료로 전이 (Kafka Consumer가 DB 영속화 후 호출)
+     *
+     * 이 호출이 없으면 폴링 API가 영원히 PENDING을 반환한다.
+     * 상태 키(coupon:request:*)의 형식·TTL·직렬화는 이 서비스가 단독으로 소유하고,
+     * Consumer는 "완료됐다"는 사실만 알린다.
+     */
+    public void markRequestCompleted(String requestId, Long issuedCouponId) {
+        LocalDateTime requestedAt = findRequestedAt(requestId);
+        saveRequestStatus(requestId, AsyncCouponIssueResponse.completed(
+                requestId, requestedAt, LocalDateTime.now(), issuedCouponId));
+    }
+
+    /**
+     * 요청 상태를 실패로 전이 (Consumer 최종 처리 실패 시 호출)
+     * 클라이언트가 PENDING 상태에 무한정 갇히지 않도록 한다.
+     */
+    public void markRequestFailed(String requestId, String errorMessage) {
+        LocalDateTime requestedAt = findRequestedAt(requestId);
+        saveRequestStatus(requestId, AsyncCouponIssueResponse.failed(
+                requestId, requestedAt, LocalDateTime.now(), errorMessage));
+    }
+
+    /**
+     * 기존 상태에서 요청 시각을 읽는다 (요청~완료 소요 시간 추적용).
+     * 조회 실패 시 현재 시각으로 대체한다 - 상태 갱신 자체가 실패하는 것보다 낫다.
+     */
+    private LocalDateTime findRequestedAt(String requestId) {
+        try {
+            return getRequestStatus(requestId).requestedAt();
+        } catch (Exception e) {
+            log.warn("요청 시각 조회 실패, 현재 시각으로 대체: requestId={}", requestId);
+            return LocalDateTime.now();
         }
     }
 
@@ -162,12 +212,12 @@ public class RedisCouponService {
 
         // 재고 확인
         String stockKey = COUPON_STOCK_KEY + couponId;
-        String stock = (String) redisTemplate.opsForValue().get(stockKey);
+        String stock = redisTemplate.opsForValue().get(stockKey);
 
         if (stock == null) {
             // Redis에 재고 정보가 없으면 DB에서 초기화
             initializeCouponStock(couponId);
-            stock = (String) redisTemplate.opsForValue().get(stockKey);
+            stock = redisTemplate.opsForValue().get(stockKey);
         }
 
         if (stock == null || Integer.parseInt(stock) <= 0) {
@@ -193,12 +243,15 @@ public class RedisCouponService {
     }
 
     /**
-     * 중복 발급 방지를 위해 Redis Set에 사용자 추가
+     * 발급 Set에 사용자를 추가해 발급 자격을 선점한다.
+     *
+     * @return 새로 추가됐으면 true, 이미 있던 사용자면 false (SADD 반환값 1/0)
      */
-    private void markAsIssued(Long userId, Long couponId) {
+    private boolean claimIssuance(Long userId, Long couponId) {
         String issuedKey = COUPON_ISSUED_KEY + couponId;
-        redisTemplate.opsForSet().add(issuedKey, toRedisString(userId));
+        Long added = redisTemplate.opsForSet().add(issuedKey, toRedisString(userId));
         redisTemplate.expire(issuedKey, Duration.ofDays(30)); // TTL 설정
+        return added != null && added > 0;
     }
 
     /**
@@ -237,19 +290,22 @@ public class RedisCouponService {
     }
 
     /**
-     * 실패 시 Redis 상태 롤백
+     * 실패 시 Redis 상태 롤백 - 이 요청이 실제로 바꾼 상태만 되돌린다.
+     *
+     * @param claimed     이 요청이 발급 Set에 사용자를 추가했는지
+     * @param decremented 이 요청의 재고 차감이 성공했는지 (차감 실패분은 decrementStock이 이미 보상)
      */
-    private void rollbackRedisState(Long userId, Long couponId) {
+    private void rollbackRedisState(Long userId, Long couponId, boolean claimed, boolean decremented) {
         try {
-            // 재고 복구
-            String stockKey = COUPON_STOCK_KEY + couponId;
-            redisTemplate.opsForValue().increment(stockKey);
+            if (decremented) {
+                redisTemplate.opsForValue().increment(COUPON_STOCK_KEY + couponId);
+            }
+            if (claimed) {
+                redisTemplate.opsForSet().remove(COUPON_ISSUED_KEY + couponId, toRedisString(userId));
+            }
 
-            // 발급 표시 제거
-            String issuedKey = COUPON_ISSUED_KEY + couponId;
-            redisTemplate.opsForSet().remove(issuedKey, toRedisString(userId));
-
-            log.debug("🔄 Redis 상태 롤백: userId={}, couponId={}", userId, couponId);
+            log.debug("🔄 Redis 상태 롤백: userId={}, couponId={}, claimed={}, decremented={}",
+                    userId, couponId, claimed, decremented);
 
         } catch (Exception e) {
             log.error("Redis 롤백 실패: userId={}, couponId={}", userId, couponId, e);
@@ -268,7 +324,7 @@ public class RedisCouponService {
      */
     public Integer getCurrentStock(Long couponId) {
         String stockKey = COUPON_STOCK_KEY + couponId;
-        String stock = (String) redisTemplate.opsForValue().get(stockKey);
+        String stock = redisTemplate.opsForValue().get(stockKey);
         return stock != null ? Integer.parseInt(stock) : null;
     }
 }

@@ -4,7 +4,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -36,7 +36,7 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class CouponIssueWorker {
 
-    private final RedisTemplate<String, Object> redisTemplate;
+    private final StringRedisTemplate redisTemplate;
     private final CouponRepository couponRepository;
     private final UserCouponRepository userCouponRepository;
     private final ObjectMapper objectMapper;
@@ -59,10 +59,10 @@ public class CouponIssueWorker {
     public void processCouponIssueQueue() {
         try {
             // ✅ 안전성: 하나씩 처리 (popMin으로 원자적 제거)
-            ZSetOperations.TypedTuple<Object> request = redisTemplate.opsForZSet().popMin(COUPON_QUEUE_KEY);
+            ZSetOperations.TypedTuple<String> request = redisTemplate.opsForZSet().popMin(COUPON_QUEUE_KEY);
 
             if (request != null && request.getValue() != null) {
-                String requestJson = (String) request.getValue();
+                String requestJson = request.getValue();
                 Double score = request.getScore();
 
                 log.debug("📋 큐에서 요청 처리 시작: score={}", score);
