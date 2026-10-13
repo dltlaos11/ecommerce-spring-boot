@@ -56,7 +56,7 @@ class ChargeBalanceUseCaseTest {
         when(balanceService.chargeBalance(userId, amount)).thenReturn(expectedResponse);
 
         // When
-        ChargeBalanceResponse response = chargeBalanceUseCase.execute(userId, amount);
+        ChargeBalanceResponse response = chargeBalanceUseCase.execute(new ChargeBalanceCommand(userId, amount));
 
         // Then
         assertThat(response).isNotNull();
@@ -81,7 +81,7 @@ class ChargeBalanceUseCaseTest {
                         kr.hhplus.be.server.common.exception.ErrorCode.INVALID_CHARGE_AMOUNT));
 
         // When & Then
-        assertThatThrownBy(() -> chargeBalanceUseCase.execute(userId, invalidAmount))
+        assertThatThrownBy(() -> chargeBalanceUseCase.execute(new ChargeBalanceCommand(userId, invalidAmount)))
                 .isInstanceOf(InvalidChargeAmountException.class);
 
         verify(balanceService).chargeBalance(userId, invalidAmount);
@@ -105,16 +105,26 @@ class ChargeBalanceUseCaseTest {
     }
 
     @Test
-    @DisplayName("트랜잭션 어노테이션 확인 - @Transactional이 적용되어 있다")
-    void 트랜잭션_어노테이션_확인() {
-        // Given: UseCase 클래스
-        Class<ChargeBalanceUseCase> clazz = ChargeBalanceUseCase.class;
-
-        // Then: @Transactional 어노테이션이 적용되어 있어야 함
-        boolean hasTransactional = clazz.isAnnotationPresent(
+    @DisplayName("트랜잭션 경계 확인 - 트랜잭션은 UseCase가 아닌 Service에 있다")
+    void 트랜잭션_경계_확인() throws NoSuchMethodException {
+        // UseCase에는 @Transactional이 없어야 함 (락 획득 → 트랜잭션 순서 보장)
+        boolean useCaseHasTransactional = ChargeBalanceUseCase.class.isAnnotationPresent(
                 org.springframework.transaction.annotation.Transactional.class);
+        assertThat(useCaseHasTransactional).isFalse();
 
-        assertThat(hasTransactional).isTrue();
+        // 트랜잭션 경계는 BalanceService.chargeBalance (잔액 + 이력의 원자적 저장)
+        var chargeMethod = BalanceService.class.getDeclaredMethod(
+                "chargeBalance", Long.class, java.math.BigDecimal.class);
+        boolean serviceHasTransactional = chargeMethod.isAnnotationPresent(
+                org.springframework.transaction.annotation.Transactional.class);
+        assertThat(serviceHasTransactional).isTrue();
+
+        // 분산락은 UseCase.execute에 적용 (트랜잭션보다 바깥)
+        var executeMethod = ChargeBalanceUseCase.class.getDeclaredMethod(
+                "execute", ChargeBalanceCommand.class);
+        boolean hasDistributedLock = executeMethod.isAnnotationPresent(
+                kr.hhplus.be.server.common.lock.DistributedLock.class);
+        assertThat(hasDistributedLock).isTrue();
     }
 
     @Test

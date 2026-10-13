@@ -87,7 +87,7 @@ class DistributedLockIntegrationTest {
     @DisplayName("동시 주문 처리 시 분산락으로 재고 정확성 보장")
     void 동시_주문_처리시_분산락으로_재고_정확성_보장() throws InterruptedException {
         // Given
-        int threadCount = 10;
+        int threadCount = 30; // 30명 × 5개 = 150개 요청 > 재고 100개 → 재고 초과 경합 상황
         int orderQuantity = 5; // 각각 5개씩 주문
         ExecutorService executorService = Executors.newFixedThreadPool(threadCount);
         CountDownLatch countDownLatch = new CountDownLatch(threadCount);
@@ -110,7 +110,8 @@ class DistributedLockIntegrationTest {
                             null // 쿠폰 없음
                     );
 
-                    createOrderUseCase.execute(orderRequest);
+                    createOrderUseCase.execute(
+                            new kr.hhplus.be.server.order.application.CreateOrderCommand(orderRequest));
                     successCount.incrementAndGet();
 
                 } catch (Exception e) {
@@ -154,7 +155,9 @@ class DistributedLockIntegrationTest {
             final long userId = i + 1;
             executorService.submit(() -> {
                 try {
-                    issueCouponUseCase.execute(testCoupon.getId(), userId);
+                    issueCouponUseCase.execute(
+                            new kr.hhplus.be.server.coupon.application.IssueCouponCommand(
+                                    testCoupon.getId(), userId));
                     successCount.incrementAndGet();
                 } catch (Exception e) {
                     failCount.incrementAndGet();
@@ -193,7 +196,9 @@ class DistributedLockIntegrationTest {
         for (int i = 0; i < threadCount; i++) {
             executorService.submit(() -> {
                 try {
-                    chargeBalanceUseCase.execute(testUserBalance.getUserId(), chargeAmount);
+                    chargeBalanceUseCase.execute(
+                            new kr.hhplus.be.server.balance.application.ChargeBalanceCommand(
+                                    testUserBalance.getUserId(), chargeAmount));
                     successCount.incrementAndGet();
                 } catch (Exception e) {
                     log.debug("잔액 충전 실패: {}", e.getMessage());

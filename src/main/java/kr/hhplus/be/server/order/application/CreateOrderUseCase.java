@@ -5,16 +5,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import org.springframework.transaction.annotation.Transactional;
+
 import kr.hhplus.be.server.balance.service.BalanceService;
 import kr.hhplus.be.server.common.annotation.UseCase;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.common.lock.DistributedLock;
-import kr.hhplus.be.server.common.lock.Lockable;
 import kr.hhplus.be.server.coupon.service.CouponService;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
 import kr.hhplus.be.server.order.dto.OrderItemRequest;
 import kr.hhplus.be.server.order.dto.OrderResponse;
-import kr.hhplus.be.server.order.lock.OrderProcessLock;
 import kr.hhplus.be.server.order.service.OrderService;
 import kr.hhplus.be.server.product.dto.ProductResponse;
 import kr.hhplus.be.server.product.service.ProductService;
@@ -34,24 +34,27 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 @UseCase
 @RequiredArgsConstructor
-public class CreateOrderUseCase implements Lockable {
+public class CreateOrderUseCase {
 
     private final OrderService orderService;
     private final ProductService productService;
     private final BalanceService balanceService;
     private final CouponService couponService;
 
-    private Long currentUserId; // 현재 처리 중인 사용자 ID (락 키 생성용)
-
     /**
      * 주문 생성 유스케이스 실행
-     * 
+     *
      * 비즈니스 워크플로우:
      * 1. 재고 검증 → 2. 쿠폰 할인 계산 → 3. 잔액 결제 → 4. 재고 차감 → 5. 쿠폰 사용 → 6. 주문 생성
+     *
+     * 트랜잭션 경계: 잔액 차감·재고 차감·쿠폰 사용·주문 저장은 하나의 원자적 단위여야 한다
+     * (예: 잔액 차감 후 재고 차감이 실패하면 전체 롤백 - 부분 결제 방지)
+     * 실행 순서는 Aspect @Order로 보장: 분산락 획득 → 트랜잭션 시작 → 커밋 → 락 해제
      */
-    @DistributedLock(key = "ecommerce:order:process", waitTime = 5000, leaseTime = 10000)
-    public OrderResponse execute(CreateOrderRequest request) {
-        this.currentUserId = request.userId();
+    @DistributedLock(waitTime = 5000, leaseTime = 10000)
+    @Transactional
+    public OrderResponse execute(CreateOrderCommand command) {
+        CreateOrderRequest request = command.request();
         log.info("주문 생성 유스케이스 실행: userId = {}, 상품 {}개",
                 request.userId(), request.items().size());
 
@@ -186,25 +189,5 @@ public class CreateOrderUseCase implements Lockable {
                         item -> productService.getProduct(item.productId()),
                         (existing, replacement) -> existing // 중복 시 기존 값 유지
                 ));
-    }
-
-    @Override
-    public String getLockKey() {
-        if (currentUserId != null) {
-            return new OrderProcessLock(currentUserId).getLockKey();
-        }
-        return "ecommerce:order:process:default";
-    }
-
-    @Override
-    public String getLockKey(Object[] methodArgs) {
-        // AOP에서 메서드 파라미터 전달받아 정확한 키 생성
-        if (methodArgs != null && methodArgs.length > 0 &&
-                methodArgs[0] instanceof CreateOrderRequest) {
-            CreateOrderRequest request = (CreateOrderRequest) methodArgs[0];
-            return new OrderProcessLock(request.userId()).getLockKey();
-        }
-        // fallback to default implementation
-        return getLockKey();
     }
 }

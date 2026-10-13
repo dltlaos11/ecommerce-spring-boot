@@ -85,7 +85,7 @@ class CreateOrderUseCaseTest {
                 any(Map.class))).thenReturn(expectedResponse);
 
         // When
-        OrderResponse response = createOrderUseCase.execute(request);
+        OrderResponse response = createOrderUseCase.execute(new CreateOrderCommand(request));
 
         // Then
         assertThat(response).isNotNull();
@@ -143,7 +143,7 @@ class CreateOrderUseCaseTest {
                 any(Map.class))).thenReturn(expectedResponse);
 
         // When
-        OrderResponse response = createOrderUseCase.execute(request);
+        OrderResponse response = createOrderUseCase.execute(new CreateOrderCommand(request));
 
         // Then
         assertThat(response).isNotNull();
@@ -173,7 +173,7 @@ class CreateOrderUseCaseTest {
         when(productService.hasEnoughStock(1L, 5)).thenReturn(false);
 
         // When & Then
-        assertThatThrownBy(() -> createOrderUseCase.execute(request))
+        assertThatThrownBy(() -> createOrderUseCase.execute(new CreateOrderCommand(request)))
                 .isInstanceOf(InsufficientStockException.class);
 
         // 재고 검증에서 실패하므로 나머지는 호출되지 않음
@@ -200,7 +200,7 @@ class CreateOrderUseCaseTest {
         when(balanceService.hasEnoughBalance(userId, new BigDecimal("200000"))).thenReturn(false);
 
         // When & Then
-        assertThatThrownBy(() -> createOrderUseCase.execute(request))
+        assertThatThrownBy(() -> createOrderUseCase.execute(new CreateOrderCommand(request)))
                 .isInstanceOf(InsufficientBalanceException.class);
 
         // 잔액 검증에서 실패하므로 실제 차감은 호출되지 않음
@@ -236,7 +236,7 @@ class CreateOrderUseCaseTest {
                 .thenReturn(couponValidation);
 
         // When & Then
-        assertThatThrownBy(() -> createOrderUseCase.execute(request))
+        assertThatThrownBy(() -> createOrderUseCase.execute(new CreateOrderCommand(request)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("쿠폰을 사용할 수 없습니다: 최소 주문 금액을 만족하지 않습니다");
 
@@ -280,7 +280,7 @@ class CreateOrderUseCaseTest {
                 .thenReturn(expectedResponse);
 
         // When
-        OrderResponse response = createOrderUseCase.execute(request);
+        OrderResponse response = createOrderUseCase.execute(new CreateOrderCommand(request));
 
         // Then
         assertThat(response).isNotNull();
@@ -314,16 +314,21 @@ class CreateOrderUseCaseTest {
     }
 
     @Test
-    @DisplayName("트랜잭션 어노테이션 확인 - @Transactional이 적용되어 있다")
-    void 트랜잭션_어노테이션_확인() {
-        // Given: UseCase 클래스
-        Class<CreateOrderUseCase> clazz = CreateOrderUseCase.class;
+    @DisplayName("트랜잭션 경계 확인 - 주문 워크플로우 전체가 하나의 트랜잭션이다")
+    void 트랜잭션_경계_확인() throws NoSuchMethodException {
+        // 주문은 잔액 차감·재고 차감·쿠폰 사용·주문 저장이 원자적이어야 하므로
+        // 여러 서비스를 조합하는 execute 메서드가 트랜잭션 경계다
+        // (분산락은 Aspect @Order(HIGHEST_PRECEDENCE)로 트랜잭션보다 항상 바깥에서 동작)
+        var executeMethod = CreateOrderUseCase.class.getDeclaredMethod(
+                "execute", CreateOrderCommand.class);
 
-        // Then: @Transactional 어노테이션이 적용되어 있어야 함
-        boolean hasTransactional = clazz.isAnnotationPresent(
+        boolean hasTransactional = executeMethod.isAnnotationPresent(
                 org.springframework.transaction.annotation.Transactional.class);
-
         assertThat(hasTransactional).isTrue();
+
+        boolean hasDistributedLock = executeMethod.isAnnotationPresent(
+                kr.hhplus.be.server.common.lock.DistributedLock.class);
+        assertThat(hasDistributedLock).isTrue();
     }
 
     @Test
@@ -378,7 +383,7 @@ class CreateOrderUseCaseTest {
                 .thenReturn(expectedResponse);
 
         // When
-        createOrderUseCase.execute(request);
+        createOrderUseCase.execute(new CreateOrderCommand(request));
 
         // Then: 핵심 워크플로우 순서만 검증 (getProduct는 여러 곳에서 호출되므로 제외)
         var inOrder = inOrder(productService, balanceService, orderService);

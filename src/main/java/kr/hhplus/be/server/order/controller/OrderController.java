@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import kr.hhplus.be.server.common.response.CommonResponse;
+import kr.hhplus.be.server.order.application.CreateOrderCommand;
 import kr.hhplus.be.server.order.application.CreateOrderUseCase;
 import kr.hhplus.be.server.order.application.GetOrdersUseCase;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
@@ -29,9 +30,22 @@ public class OrderController {
 
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
-  @Operation(summary = "주문 생성", description = "상품을 주문하고 결제를 처리합니다. 쿠폰 적용 가능합니다.")
+  @Operation(summary = "주문 생성", description = """
+      상품을 주문하고 결제까지 처리합니다. 쿠폰 적용이 가능합니다.
+
+      **원자성**: 재고 차감 · 잔액 차감 · 쿠폰 사용 · 주문 저장이 하나의 트랜잭션입니다.
+      하나라도 실패하면 전부 롤백되어 부분 결제가 발생하지 않습니다.
+
+      **동시성**: `ecommerce:order:products:{정렬된 상품ID}` 분산락.
+      사용자가 아닌 **주문 대상 상품** 기준이라 여러 사용자가 같은 재고를 경쟁해도 안전합니다.
+
+      **커밋 후 처리**: 주문이 커밋된 뒤에 상품 랭킹 집계(Redis ZSet)와
+      데이터 플랫폼 전송(Kafka `order-completed`)이 실행됩니다. 실패한 주문은 집계·전송되지 않습니다.
+
+      **실패**: 재고 부족 `INSUFFICIENT_STOCK` / 잔액 부족 `INSUFFICIENT_BALANCE` / 쿠폰 사용 불가
+      """)
   public CommonResponse<OrderResponse> createOrder(@Valid @RequestBody CreateOrderRequest request) {
-    OrderResponse response = createOrderUseCase.execute(request);
+    OrderResponse response = createOrderUseCase.execute(new CreateOrderCommand(request));
 
     return CommonResponse.success(response);
   }

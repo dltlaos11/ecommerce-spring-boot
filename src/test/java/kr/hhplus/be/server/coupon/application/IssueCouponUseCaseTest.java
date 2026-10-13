@@ -67,7 +67,7 @@ class IssueCouponUseCaseTest {
         when(couponService.issueCoupon(couponId, userId)).thenReturn(expectedResponse);
 
         // When
-        IssuedCouponResponse response = issueCouponUseCase.execute(couponId, userId);
+        IssuedCouponResponse response = issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId));
 
         // Then
         assertThat(response).isNotNull();
@@ -93,7 +93,7 @@ class IssueCouponUseCaseTest {
                         kr.hhplus.be.server.common.exception.ErrorCode.COUPON_ALREADY_ISSUED));
 
         // When & Then
-        assertThatThrownBy(() -> issueCouponUseCase.execute(couponId, userId))
+        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId)))
                 .isInstanceOf(CouponAlreadyIssuedException.class);
 
         verify(couponService).issueCoupon(couponId, userId);
@@ -111,7 +111,7 @@ class IssueCouponUseCaseTest {
                         kr.hhplus.be.server.common.exception.ErrorCode.COUPON_EXHAUSTED));
 
         // When & Then
-        assertThatThrownBy(() -> issueCouponUseCase.execute(couponId, userId))
+        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId)))
                 .isInstanceOf(CouponExhaustedException.class);
 
         verify(couponService).issueCoupon(couponId, userId);
@@ -135,16 +135,26 @@ class IssueCouponUseCaseTest {
     }
 
     @Test
-    @DisplayName("트랜잭션 어노테이션 확인 - @Transactional이 적용되어 있다")
-    void 트랜잭션_어노테이션_확인() {
-        // Given: UseCase 클래스
-        Class<IssueCouponUseCase> clazz = IssueCouponUseCase.class;
-
-        // Then: @Transactional 어노테이션이 적용되어 있어야 함
-        boolean hasTransactional = clazz.isAnnotationPresent(
+    @DisplayName("트랜잭션 경계 확인 - 트랜잭션은 UseCase가 아닌 Service에 있다")
+    void 트랜잭션_경계_확인() throws NoSuchMethodException {
+        // UseCase에는 @Transactional이 없어야 함 (락 획득 → 트랜잭션 순서 보장)
+        boolean useCaseHasTransactional = IssueCouponUseCase.class.isAnnotationPresent(
                 org.springframework.transaction.annotation.Transactional.class);
+        assertThat(useCaseHasTransactional).isFalse();
 
-        assertThat(hasTransactional).isTrue();
+        // 트랜잭션 경계는 CouponService.issueCoupon (여러 쓰기의 원자적 단위)
+        var issueCouponMethod = CouponService.class.getDeclaredMethod(
+                "issueCoupon", Long.class, Long.class);
+        boolean serviceHasTransactional = issueCouponMethod.isAnnotationPresent(
+                org.springframework.transaction.annotation.Transactional.class);
+        assertThat(serviceHasTransactional).isTrue();
+
+        // 분산락은 UseCase.execute에 적용 (트랜잭션보다 바깥)
+        var executeMethod = IssueCouponUseCase.class.getDeclaredMethod(
+                "execute", IssueCouponCommand.class);
+        boolean hasDistributedLock = executeMethod.isAnnotationPresent(
+                kr.hhplus.be.server.common.lock.DistributedLock.class);
+        assertThat(hasDistributedLock).isTrue();
     }
 
     @Test
@@ -182,11 +192,11 @@ class IssueCouponUseCaseTest {
     @DisplayName("메서드 파라미터 검증 - execute가 올바른 파라미터를 받는다")
     void 메서드파라미터_검증() throws NoSuchMethodException {
         // Given: 메서드 시그니처 확인
-        var executeMethod = IssueCouponUseCase.class.getDeclaredMethod("execute", Long.class, Long.class);
+        var executeMethod = IssueCouponUseCase.class.getDeclaredMethod("execute", IssueCouponCommand.class);
 
-        // Then: 메서드 시그니처가 올바른지 확인
+        // Then: 메서드 시그니처가 올바른지 확인 (락 키를 제공하는 커맨드를 받는다)
         assertThat(executeMethod.getReturnType()).isEqualTo(IssuedCouponResponse.class);
-        assertThat(executeMethod.getParameterTypes()).containsExactly(Long.class, Long.class);
+        assertThat(executeMethod.getParameterTypes()).containsExactly(IssueCouponCommand.class);
     }
 
     @Test
@@ -211,10 +221,10 @@ class IssueCouponUseCaseTest {
                         kr.hhplus.be.server.common.exception.ErrorCode.COUPON_EXHAUSTED));
 
         // When & Then: 첫 번째는 성공, 두 번째는 실패
-        var result1 = issueCouponUseCase.execute(couponId, userId1);
+        var result1 = issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId1));
         assertThat(result1.userId()).isEqualTo(userId1);
 
-        assertThatThrownBy(() -> issueCouponUseCase.execute(couponId, userId2))
+        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId2)))
                 .isInstanceOf(CouponExhaustedException.class);
 
         // Both calls should be delegated to service

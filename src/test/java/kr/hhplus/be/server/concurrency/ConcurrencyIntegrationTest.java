@@ -33,6 +33,10 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
     @Autowired
     private BalanceService balanceService;
 
+    // 분산락은 UseCase에 적용되므로, 락 검증은 UseCase 경로로 호출해야 한다
+    @Autowired
+    private kr.hhplus.be.server.balance.application.ChargeBalanceUseCase chargeBalanceUseCase;
+
     @Autowired
     private ProductService productService;
 
@@ -60,7 +64,9 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
         List<CompletableFuture<Void>> futures = IntStream.range(0, concurrentUsers)
                 .mapToObj(i -> CompletableFuture.runAsync(() -> {
                     try {
-                        balanceService.chargeBalance(userId, chargeAmount);
+                        chargeBalanceUseCase.execute(
+                                new kr.hhplus.be.server.balance.application.ChargeBalanceCommand(
+                                        userId, chargeAmount));
                         successCount.incrementAndGet();
                     } catch (Exception e) {
                         failCount.incrementAndGet();

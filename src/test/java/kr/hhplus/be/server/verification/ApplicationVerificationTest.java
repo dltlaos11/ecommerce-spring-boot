@@ -1,5 +1,8 @@
 package kr.hhplus.be.server.verification;
 
+import org.springframework.context.annotation.Import;
+
+import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
@@ -32,6 +35,7 @@ import kr.hhplus.be.server.product.repository.ProductRepository;
  * - MySQL 연동 상태
  */
 @SpringBootTest
+@Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
 @DisplayName("애플리케이션 완성 검증 테스트")
 @Transactional
@@ -182,7 +186,8 @@ class ApplicationVerificationTest {
         Long userId = System.currentTimeMillis() % 100000 + 777L; // 고유한 ID 생성
 
         // When: UseCase를 통한 트랜잭션 동작 확인
-        var response = chargeBalanceUseCase.execute(userId, new BigDecimal("25000"));
+        var response = chargeBalanceUseCase.execute(
+                new kr.hhplus.be.server.balance.application.ChargeBalanceCommand(userId, new BigDecimal("25000")));
 
         // Then
         assertThat(response).isNotNull();
