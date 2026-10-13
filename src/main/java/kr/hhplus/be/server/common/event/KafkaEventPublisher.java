@@ -1,5 +1,6 @@
 package kr.hhplus.be.server.common.event;
 
+import org.springframework.context.annotation.Profile;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -27,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 @Component
+@Profile("!test") // 테스트 환경에는 브로커가 없으므로 SpringEventPublisher로 대체
 @RequiredArgsConstructor
 @Primary
 public class KafkaEventPublisher implements EventPublisher {
@@ -164,7 +166,11 @@ public class KafkaEventPublisher implements EventPublisher {
      * 파티션 키 생성 전략
      * 
      * 순서 보장이 필요한 경우: aggregateId 사용
-     * 단순 로드밸런싱: null (라운드로빈)
+     * 단순 로드밸런싱: null
+     *
+     * 주의: null 키는 라운드로빈이 아니다. Kafka 2.4+ 기본 파티셔너는 Sticky 방식이라
+     * 배치가 찰 때까지 한 파티션에 몰아서 보낸다. 트래픽이 적으면 전부 한 파티션에 쌓이고,
+     * 부하가 걸려 배치가 자주 교체될 때 비로소 파티션에 고르게 분산된다.
      */
     private String generatePartitionKey(DomainEvent event) {
         return switch (event.getEventType()) {

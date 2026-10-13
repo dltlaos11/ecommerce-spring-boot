@@ -6,7 +6,7 @@ spring:
 
   #  MySQL 데이터소스 설정
   datasource:
-    url: jdbc:mysql://localhost:3306/hhplus?serverTimezone=UTC&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
+    url: jdbc:mysql://localhost:3306/homeplus?serverTimezone=UTC&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
     username: application
     password: application
     driver-class-name: com.mysql.cj.jdbc.Driver

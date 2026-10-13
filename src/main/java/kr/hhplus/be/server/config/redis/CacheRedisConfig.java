@@ -1,7 +1,6 @@
 package kr.hhplus.be.server.config.redis;
 
 import java.time.Duration;
-import java.util.List;
 
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,18 +33,20 @@ public class CacheRedisConfig {
 
     private final ObjectMapper objectMapper;
 
-    public CacheRedisConfig(ObjectMapper objectMapper) {
+    /**
+     * Redisson(분산락)과 동일한 접속 정보를 사용한다.
+     *
+     * 과거 @Value("${spring.data.redis.cluster.nodes:}")로 리스트를 주입받았으나,
+     * @Value는 YAML 시퀀스를 List로 바인딩하지 못해 항상 빈 리스트가 되었고
+     * 그 결과 캐시/쿠폰용 커넥션만 standalone localhost:6379로 빠지는 문제가 있었다.
+     * (@ConfigurationProperties인 RedisProperties는 정상 바인딩된다)
+     */
+    private final RedisProperties redisProperties;
+
+    public CacheRedisConfig(ObjectMapper objectMapper, RedisProperties redisProperties) {
         this.objectMapper = objectMapper;
+        this.redisProperties = redisProperties;
     }
-
-    @Value("${spring.data.redis.host:localhost}")
-    private String redisHost;
-
-    @Value("${spring.data.redis.port:6379}")
-    private int redisPort;
-
-    @Value("${spring.data.redis.cluster.nodes:}")
-    private List<String> clusterNodes;
 
     @Value("${spring.cache.redis.time-to-live:1800000}")
     private long defaultTtl;
@@ -68,13 +69,15 @@ public class CacheRedisConfig {
                 .build();
 
         // 클러스터 환경인지 확인
-        if (clusterNodes != null && !clusterNodes.isEmpty()) {
-            RedisClusterConfiguration clusterConfig = new RedisClusterConfiguration(clusterNodes);
+        if (redisProperties.isClusterMode()) {
+            RedisClusterConfiguration clusterConfig = new RedisClusterConfiguration(
+                    redisProperties.getClusterNodes());
             clusterConfig.setMaxRedirects(3);
             return new LettuceConnectionFactory(clusterConfig, poolConfig);
         } else {
             // 단일 인스턴스 (테스트 환경)
-            RedisStandaloneConfiguration standaloneConfig = new RedisStandaloneConfiguration(redisHost, redisPort);
+            RedisStandaloneConfiguration standaloneConfig = new RedisStandaloneConfiguration(
+                    redisProperties.getHost(), redisProperties.getPort());
             return new LettuceConnectionFactory(standaloneConfig, poolConfig);
         }
     }

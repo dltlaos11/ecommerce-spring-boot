@@ -3,7 +3,7 @@ spring:
     activate:
       on-profile: local
   datasource:
-    url: jdbc:mysql://localhost:3306/hhplus?characterEncoding=UTF-8&serverTimezone=UTC
+    url: jdbc:mysql://localhost:3306/homeplus?characterEncoding=UTF-8&serverTimezone=UTC
     username: application
     password: application
     hikari:
@@ -45,6 +45,38 @@ spring:
           max-idle: 8
           min-idle: 0
 
+  # Kafka (spring.kafka.* 경로여야 KafkaAutoConfiguration이 인식한다)
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        enable.idempotence: true # 중복 메시지 방지
+        retries: 3 # 재시도 횟수
+        acks: all # 모든 복제본 확인 후 응답
+    consumer:
+      group-id: ecommerce-consumer-group
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "kr.hhplus.be.server.*"
+        auto.offset.reset: earliest # 파티션 증설 시 메시지 누락 방지
+        enable.auto.commit: true # 자동 커밋 활성화
+        auto.commit.interval.ms: 1000 # 1초마다 커밋
+        heartbeat.interval.ms: 3000 # 하트비트 간격
+        session.timeout.ms: 10000 # 세션 타임아웃 (하트비트의 3배)
+        request.timeout.ms: 30000 # 요청 타임아웃
+        fetch.min.bytes: 1 # 최소 fetch 크기
+        fetch.max.bytes: 52428800 # 최대 fetch 크기 (50MB)
+        fetch.max.wait.ms: 500 # fetch 대기 시간
+        max.poll.records: 500 # 한 번에 poll할 최대 레코드 수
+    admin:
+      properties:
+        topic.configs:
+          retention.ms: 86400000 # 메시지 보관 1일 (로컬 디스크 보호)
+          cleanup.policy: "delete"
+
 # Redisson용 클러스터 설정
 app:
   redis:
@@ -62,6 +94,18 @@ app:
       time-to-live: 1800000 # 30분
       key-prefix: "ecommerce::"
 
+  # Consumer 설정 외부화 (@KafkaListener의 ${app.kafka.listeners.*} 참조 경로)
+  kafka:
+    listeners:
+      data-platform:
+        topics: "${kafka.topics.order-completed:order-completed}"
+        group-id: "${kafka.consumer-groups.data-platform:data-platform-consumer-group}"
+        concurrency: 3
+      coupon-issue:
+        topics: "${kafka.topics.coupon-issue:coupon-issue}"
+        group-id: "${kafka.consumer-groups.coupon-issue:coupon-issue-consumer-group}"
+        concurrency: 3
+
 # Kafka 토픽 및 Consumer Group 설정
 kafka:
   topics:
@@ -77,41 +121,6 @@ kafka:
     order-analytics: "order-analytics-group"
     notification: "notification-group"
 
-  kafka:
-    bootstrap-servers: localhost:9092
-    producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
-      properties:
-        enable.idempotence: true # 중복 메시지 방지
-        retries: 3 # 재시도 횟수
-        acks: all # 모든 복제본 확인 후 응답
-    consumer:
-      group-id: ecommerce-consumer-group
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
-      properties:
-        spring.json.trusted.packages: "kr.hhplus.be.server.*.event"
-        auto.offset.reset: earliest # 파티션 증설 시 메시지 누락 방지
-        enable.auto.commit: true # 자동 커밋 활성화
-        auto.commit.interval.ms: 1000 # 1초마다 커밋
-        heartbeat.interval.ms: 3000 # 하트비트 간격
-        session.timeout.ms: 10000 # 세션 타임아웃 (하트비트의 3배)
-        request.timeout.ms: 30000 # 요청 타임아웃
-        fetch.min.bytes: 1 # 최소 fetch 크기
-        fetch.max.bytes: 52428800 # 최대 fetch 크기 (50MB)
-        fetch.max.wait.ms: 500 # fetch 대기 시간
-        max.poll.records: 500 # 한 번에 poll할 최대 레코드 수
-    # Consumer 설정을 외부화 (피드백 반영)
-    listeners:
-      data-platform:
-        topics: "${kafka.topics.order-completed:order-completed}"
-        group-id: "${kafka.consumer-groups.data-platform:data-platform-consumer-group}"
-        concurrency: 3
-      coupon-issue:
-        topics: "${kafka.topics.coupon-issue:coupon-issue}"
-        group-id: "${kafka.consumer-groups.coupon-issue:coupon-issue-consumer-group}"
-        concurrency: 3
 
 springdoc:
   api-docs:

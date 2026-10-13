@@ -1,0 +1,102 @@
+spring:
+  config:
+    activate:
+      on-profile: loadtest
+
+  # 부하 테스트 전용 프로파일
+  #
+  # local 프로파일과의 차이는 Redis 구성 하나뿐이다.
+  # - local:    Redis 클러스터(7001~7006). 샤딩/페일오버 시연용.
+  #             단, 클러스터는 토폴로지 조회로 받은 도커 내부 IP(172.18.x)로 재접속하므로
+  #             호스트에서 실행되는 앱은 클라이언트별 NAT 매핑이 필요하다.
+  #             (Redisson에는 natMap이 있으나 Lettuce에는 없어 캐시/쿠폰 경로가 접속 실패)
+  # - loadtest: 단일 Redis(6379). 토폴로지 조회가 없어 주소 변환 문제가 구조적으로 사라지고,
+  #             부하 측정 시 클러스터 리다이렉트라는 변수도 제거된다.
+  #
+  # 기동: docker compose -f docker-compose.yml up -d redis
+  #       docker compose -f docker-compose-kafka.yml up -d
+  #       ./gradlew bootRun --args='--spring.profiles.active=loadtest'
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 0
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        enable.idempotence: true
+        retries: 3
+        acks: all
+    consumer:
+      group-id: ecommerce-consumer-group
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "kr.hhplus.be.server.*"
+        auto.offset.reset: earliest
+        enable.auto.commit: true
+        auto.commit.interval.ms: 1000
+        max.poll.records: 500
+    admin:
+      properties:
+        topic.configs:
+          retention.ms: 86400000 # 1일
+          cleanup.policy: "delete"
+
+# Redisson(분산락) + 캐시 커넥션 팩토리가 공유하는 접속 정보
+# cluster-nodes를 비워두면 RedisProperties.isClusterMode()가 false → 단일 인스턴스 모드
+app:
+  redis:
+    host: localhost
+    port: 6379
+
+  cache:
+    type: redis
+    redis:
+      time-to-live: 1800000 # 30분
+      key-prefix: "ecommerce::"
+
+  # @KafkaListener가 참조하는 Consumer 설정
+  kafka:
+    listeners:
+      data-platform:
+        topics: "${kafka.topics.order-completed:order-completed}"
+        group-id: "${kafka.consumer-groups.data-platform:data-platform-consumer-group}"
+        concurrency: 3
+      coupon-issue:
+        topics: "${kafka.topics.coupon-issue:coupon-issue}"
+        group-id: "${kafka.consumer-groups.coupon-issue:coupon-issue-consumer-group}"
+        concurrency: 3
+
+# Kafka 토픽 및 Consumer Group
+kafka:
+  topics:
+    order-completed: "order-completed"
+    coupon-issue: "coupon-issue"
+    user-activity: "user-activity"
+    balance-activity: "balance-activity"
+    product-activity: "product-activity"
+    general-events: "general-events"
+  consumer-groups:
+    data-platform: "data-platform-consumer-group"
+    coupon-issue: "coupon-issue-consumer-group"
+    order-analytics: "order-analytics-group"
+    notification: "notification-group"
+
+# 부하 테스트 중 로그 I/O가 병목이 되지 않도록 최소화
+logging:
+  level:
+    kr.hhplus.be.server: INFO
+    org.springframework: WARN
+    org.hibernate: WARN
+    root: WARN
