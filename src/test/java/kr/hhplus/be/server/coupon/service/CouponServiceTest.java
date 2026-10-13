@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -89,13 +90,13 @@ class CouponServiceTest {
                 Long userId = 1L;
                 Coupon coupon = createTestCoupon(couponId, "신규 가입 쿠폰", Coupon.DiscountType.FIXED, "5000", 100, 10);
 
-                IssuedCouponResponse expectedResponse = new IssuedCouponResponse(1L, couponId, userId, "신규 가입 쿠폰",
-                                "FIXED", BigDecimal.valueOf(5000), null, BigDecimal.ZERO,
-                                LocalDateTime.now().plusDays(30),
-                                LocalDateTime.now(), "AVAILABLE");
-
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenReturn(expectedResponse);
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(coupon));
+                when(userCouponRepository.findByUserIdAndCouponId(userId, couponId))
+                                .thenReturn(Optional.empty());
+                when(couponRepository.save(any(Coupon.class)))
+                                .thenAnswer(invocation -> invocation.getArgument(0));
+                when(userCouponRepository.save(any(UserCoupon.class)))
+                                .thenReturn(createTestUserCoupon(1L, userId, couponId));
 
                 // When
                 IssuedCouponResponse response = couponService.issueCoupon(couponId, userId);
@@ -106,10 +107,12 @@ class CouponServiceTest {
                                 () -> assertThat(response.couponId()).isEqualTo(couponId),
                                 () -> assertThat(response.userId()).isEqualTo(userId),
                                 () -> assertThat(response.couponName()).isEqualTo("신규 가입 쿠폰"),
-                                () -> assertThat(response.status()).isEqualTo("AVAILABLE"));
+                                () -> assertThat(response.status()).isEqualTo("AVAILABLE"),
+                                () -> assertThat(coupon.getIssuedQuantity()).isEqualTo(11)); // 10 → 11 증가
 
-                // 비즈니스 핵심만 검증: 발급이 일어났는지만 확인
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                // 비즈니스 핵심 검증: 쿠폰 수량 증가 + 사용자 쿠폰 저장이 모두 일어났는지
+                verify(couponRepository).save(any(Coupon.class));
+                verify(userCouponRepository).save(any(UserCoupon.class));
         }
 
         @Test
@@ -119,14 +122,13 @@ class CouponServiceTest {
                 Long couponId = 999L;
                 Long userId = 1L;
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.empty());
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(CouponNotFoundException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                verify(couponRepository).findById(couponId);
         }
 
         @Test
@@ -138,14 +140,17 @@ class CouponServiceTest {
                 Coupon coupon = createTestCoupon(couponId, "신규 가입 쿠폰", Coupon.DiscountType.FIXED, "5000", 100, 10);
                 UserCoupon existingUserCoupon = createTestUserCoupon(1L, userId, couponId);
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new CouponAlreadyIssuedException(ErrorCode.COUPON_ALREADY_ISSUED));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(coupon));
+                when(userCouponRepository.findByUserIdAndCouponId(userId, couponId))
+                                .thenReturn(Optional.of(existingUserCoupon));
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(CouponAlreadyIssuedException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                // 중복 발급 차단 시 저장은 일어나지 않아야 함
+                verify(couponRepository, never()).save(any(Coupon.class));
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
         }
 
         @Test
@@ -159,15 +164,13 @@ class CouponServiceTest {
                                      // 모두
                                      // 발급됨
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new kr.hhplus.be.server.coupon.exception.CouponExhaustedException(
-                                                ErrorCode.COUPON_EXHAUSTED));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(exhaustedCoupon));
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(kr.hhplus.be.server.coupon.exception.CouponExhaustedException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                verify(couponRepository, never()).save(any(Coupon.class));
         }
 
         @Test
@@ -178,15 +181,13 @@ class CouponServiceTest {
                 Long userId = 1L;
                 Coupon expiredCoupon = createExpiredCoupon(couponId, "만료된 쿠폰");
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new kr.hhplus.be.server.coupon.exception.CouponExpiredException(
-                                                ErrorCode.COUPON_EXPIRED));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(expiredCoupon));
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(kr.hhplus.be.server.coupon.exception.CouponExpiredException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                verify(couponRepository, never()).save(any(Coupon.class));
         }
 
         @Test

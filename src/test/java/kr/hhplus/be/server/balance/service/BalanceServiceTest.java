@@ -17,16 +17,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.OptimisticLockingFailureException;
 
 import kr.hhplus.be.server.balance.domain.BalanceHistory;
 import kr.hhplus.be.server.balance.domain.UserBalance;
 import kr.hhplus.be.server.balance.dto.BalanceResponse;
 import kr.hhplus.be.server.balance.dto.ChargeBalanceResponse;
-import kr.hhplus.be.server.balance.exception.BalanceConcurrencyException;
 import kr.hhplus.be.server.balance.exception.InsufficientBalanceException;
 import kr.hhplus.be.server.balance.exception.InvalidChargeAmountException;
-import kr.hhplus.be.server.balance.infrastructure.repository.UserBalanceJpaRepository;
 import kr.hhplus.be.server.balance.repository.BalanceHistoryRepository;
 import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
 
@@ -36,9 +33,6 @@ class BalanceServiceTest {
 
         @Mock
         private UserBalanceRepository userBalanceRepository;
-
-        @Mock
-        private UserBalanceJpaRepository userBalanceJpaRepository;
 
         @Mock
         private BalanceHistoryRepository balanceHistoryRepository;
@@ -75,12 +69,9 @@ class BalanceServiceTest {
         void 잔액조회_성공_새사용자() {
                 // Given
                 Long userId = 999L;
-                UserBalance newBalance = createTestUserBalance(userId, "0.00");
 
                 when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.empty());
-                when(userBalanceRepository.save(any(UserBalance.class)))
-                                .thenReturn(newBalance);
 
                 // When
                 BalanceResponse response = balanceService.getUserBalance(userId);
@@ -93,7 +84,8 @@ class BalanceServiceTest {
                 );
 
                 verify(userBalanceRepository).findByUserId(userId);
-                verify(userBalanceRepository).save(any(UserBalance.class));
+                // 조회는 부수효과가 없어야 한다 - 행을 생성하면 readOnly 트랜잭션에서 실패한다
+                verify(userBalanceRepository, never()).save(any(UserBalance.class));
         }
 
         @Test
@@ -108,7 +100,7 @@ class BalanceServiceTest {
                 // 비즈니스 행위에 집중: 사용자 조회 및 저장
                 when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.of(userBalance));
-                when(userBalanceRepository.saveWithHistory(any(UserBalance.class), any(BalanceHistory.class)))
+                when(userBalanceRepository.save(any(UserBalance.class)))
                                 .thenReturn(savedBalance);
 
                 // When
@@ -125,7 +117,8 @@ class BalanceServiceTest {
                 );
 
                 // 비즈니스 핵심만 검증: 잔액과 히스토리가 함께 저장되었는지 확인
-                verify(userBalanceRepository).saveWithHistory(any(UserBalance.class), any(BalanceHistory.class));
+                verify(userBalanceRepository).save(any(UserBalance.class));
+                verify(balanceHistoryRepository).save(any(BalanceHistory.class));
         }
 
         @Test
@@ -136,7 +129,7 @@ class BalanceServiceTest {
                 BigDecimal invalidAmount = BigDecimal.ZERO;
                 UserBalance userBalance = createTestUserBalance(userId, "20000.00");
 
-                when(userBalanceJpaRepository.findByUserIdWithOptimisticLock(userId))
+                when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.of(userBalance));
 
                 // When & Then
@@ -156,7 +149,7 @@ class BalanceServiceTest {
                 BigDecimal tooSmallAmount = new BigDecimal("500.00"); // 최소 1000원
                 UserBalance userBalance = createTestUserBalance(userId, "20000.00");
 
-                when(userBalanceJpaRepository.findByUserIdWithOptimisticLock(userId))
+                when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.of(userBalance));
 
                 // When & Then
@@ -174,7 +167,7 @@ class BalanceServiceTest {
                 BigDecimal chargeAmount = new BigDecimal("1000000.00");
                 UserBalance userBalance = createTestUserBalance(userId, "9500000.00"); // 이미 많은 잔액 보유
 
-                when(userBalanceJpaRepository.findByUserIdWithOptimisticLock(userId))
+                when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.of(userBalance));
 
                 // When & Then
@@ -195,7 +188,7 @@ class BalanceServiceTest {
                 UserBalance savedBalance = createTestUserBalance(userId, "30000.00");
 
                 // 비즈니스 행위에 집중: 사용자 조회 및 저장
-                when(userBalanceJpaRepository.findByUserIdWithPessimisticLock(userId))
+                when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.of(userBalance));
                 when(userBalanceRepository.save(any(UserBalance.class)))
                                 .thenReturn(savedBalance);
@@ -222,7 +215,7 @@ class BalanceServiceTest {
                 String orderId = "ORD-12345";
                 UserBalance userBalance = createTestUserBalance(userId, "50000.00");
 
-                when(userBalanceJpaRepository.findByUserIdWithPessimisticLock(userId))
+                when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.of(userBalance));
 
                 // When & Then
@@ -245,7 +238,7 @@ class BalanceServiceTest {
                 BigDecimal deductAmount = new BigDecimal("10000.00");
                 String orderId = "ORD-12345";
 
-                when(userBalanceJpaRepository.findByUserIdWithPessimisticLock(userId))
+                when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.empty());
 
                 // When & Then
@@ -417,62 +410,7 @@ class BalanceServiceTest {
                 return userBalance;
         }
 
-        @Test
-        @DisplayName("낙관적 락 충돌 시 재시도 로직이 작동한다 - 2번째 시도에서 성공")
-        void 낙관적락_충돌시_재시도_로직_작동_성공() {
-                // Given
-                Long userId = 1L;
-                BigDecimal chargeAmount = new BigDecimal("30000.00");
-                UserBalance userBalance = createTestUserBalance(userId, "20000.00");
-                UserBalance savedBalance = createTestUserBalance(userId, "50000.00");
 
-                // 첫 번째 시도는 OptimisticLockingFailureException 발생, 두 번째 시도는 성공
-                when(userBalanceJpaRepository.findByUserIdWithOptimisticLock(userId))
-                                .thenReturn(Optional.of(userBalance));
-                when(userBalanceRepository.save(any(UserBalance.class)))
-                                .thenThrow(OptimisticLockingFailureException.class) // 첫 번째 시도
-                                .thenReturn(savedBalance); // 두 번째 시도
-                when(balanceHistoryRepository.save(any(BalanceHistory.class)))
-                                .thenReturn(mock(BalanceHistory.class));
-
-                // When
-                ChargeBalanceResponse response = balanceService.chargeBalance(userId, chargeAmount);
-
-                // Then
-                assertThat(response).isNotNull();
-                assertThat(response.userId()).isEqualTo(userId);
-                assertThat(response.currentBalance()).isEqualByComparingTo(new BigDecimal("50000.00"));
-
-                // 재시도로 인해 2번 호출되었는지 검증
-                verify(userBalanceJpaRepository, times(2)).findByUserIdWithOptimisticLock(userId);
-                verify(userBalanceRepository, times(2)).save(any(UserBalance.class));
-                verify(balanceHistoryRepository, times(1)).save(any(BalanceHistory.class)); // 성공 시 1번만
-        }
-
-        @Test
-        @DisplayName("낙관적 락 충돌 시 최대 재시도 횟수 초과하면 예외 발생")
-        void 낙관적락_충돌시_최대_재시도_초과하면_예외발생() {
-                // Given
-                Long userId = 1L;
-                BigDecimal chargeAmount = new BigDecimal("30000.00");
-                UserBalance userBalance = createTestUserBalance(userId, "20000.00");
-
-                when(userBalanceJpaRepository.findByUserIdWithOptimisticLock(userId))
-                                .thenReturn(Optional.of(userBalance));
-                // 모든 시도에서 OptimisticLockingFailureException 발생
-                when(userBalanceRepository.save(any(UserBalance.class)))
-                                .thenThrow(OptimisticLockingFailureException.class);
-
-                // When & Then
-                assertThatThrownBy(() -> balanceService.chargeBalance(userId, chargeAmount))
-                                .isInstanceOf(BalanceConcurrencyException.class);
-
-                // 최대 3회 시도했는지 검증
-                verify(userBalanceJpaRepository, times(3)).findByUserIdWithOptimisticLock(userId);
-                verify(userBalanceRepository, times(3)).save(any(UserBalance.class));
-                // 실패 시에는 히스토리 저장 안됨
-                verify(balanceHistoryRepository, never()).save(any(BalanceHistory.class));
-        }
 
         @Test
         @DisplayName("동시성 제어 충전 성공 - chargeBalanceWithConcurrencyControl 메서드 테스트")
@@ -483,7 +421,7 @@ class BalanceServiceTest {
                 UserBalance userBalance = createTestUserBalance(userId, "10000.00");
                 UserBalance savedBalance = createTestUserBalance(userId, "50000.00");
 
-                when(userBalanceJpaRepository.findByUserIdWithOptimisticLock(userId))
+                when(userBalanceRepository.findByUserId(userId))
                                 .thenReturn(Optional.of(userBalance));
                 when(userBalanceRepository.save(any(UserBalance.class)))
                                 .thenReturn(savedBalance);
@@ -500,42 +438,11 @@ class BalanceServiceTest {
                 assertThat(response.currentBalance()).isEqualByComparingTo(new BigDecimal("50000.00"));
                 assertThat(response.transactionId()).isNotNull();
 
-                verify(userBalanceJpaRepository).findByUserIdWithOptimisticLock(userId);
+                verify(userBalanceRepository).findByUserId(userId);
                 verify(userBalanceRepository).save(any(UserBalance.class));
                 verify(balanceHistoryRepository).save(any(BalanceHistory.class));
         }
 
-        @Test
-        @DisplayName("동시성 제어 충전에서 재시도 로직 검증 - 마지막 시도에서 성공")
-        void 동시성_제어_충전_재시도_로직_검증() {
-                // Given
-                Long userId = 1L;
-                BigDecimal chargeAmount = new BigDecimal("25000.00");
-                UserBalance userBalance = createTestUserBalance(userId, "15000.00");
-                UserBalance savedBalance = createTestUserBalance(userId, "40000.00");
-
-                when(userBalanceJpaRepository.findByUserIdWithOptimisticLock(userId))
-                                .thenReturn(Optional.of(userBalance));
-                // 2번 실패 후 3번째 시도에서 성공
-                when(userBalanceRepository.save(any(UserBalance.class)))
-                                .thenThrow(OptimisticLockingFailureException.class) // 1차 실패
-                                .thenThrow(OptimisticLockingFailureException.class) // 2차 실패
-                                .thenReturn(savedBalance); // 3차 성공
-                when(balanceHistoryRepository.save(any(BalanceHistory.class)))
-                                .thenReturn(mock(BalanceHistory.class));
-
-                // When
-                ChargeBalanceResponse response = balanceService.chargeBalanceWithConcurrencyControl(userId, chargeAmount);
-
-                // Then
-                assertThat(response).isNotNull();
-                assertThat(response.currentBalance()).isEqualByComparingTo(new BigDecimal("40000.00"));
-
-                // 정확히 3번 시도했는지 검증 (최대 3회 중 마지막에 성공)
-                verify(userBalanceJpaRepository, times(3)).findByUserIdWithOptimisticLock(userId);
-                verify(userBalanceRepository, times(3)).save(any(UserBalance.class));
-                verify(balanceHistoryRepository, times(1)).save(any(BalanceHistory.class));
-        }
 
         /**
          * 테스트용 BalanceHistory 객체 생성 헬퍼 메서드 - 수정된 버전

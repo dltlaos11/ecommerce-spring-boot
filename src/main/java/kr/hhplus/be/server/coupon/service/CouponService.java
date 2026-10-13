@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon;
@@ -39,10 +40,15 @@ public class CouponService {
                                 .toList();
         }
 
-        // 분산락 기반 쿠폰 발급 (트랜잭션을 인프라 레이어로 이동)
+        /**
+         * 분산락 기반 쿠폰 발급
+         *
+         * 트랜잭션 경계: 쿠폰 수량 증가 + 사용자 쿠폰 저장이 하나의 원자적 단위
+         * 실행 순서: 분산락 획득(UseCase 프록시) → 트랜잭션 시작(여기) → 커밋 → 락 해제
+         */
+        @Transactional
         public IssuedCouponResponse issueCoupon(Long couponId, Long userId) {
-                return couponRepository.issueWithTransaction(couponId, userId,
-                                () -> processIssueCoupon(couponId, userId));
+                return processIssueCoupon(couponId, userId);
         }
 
         /**

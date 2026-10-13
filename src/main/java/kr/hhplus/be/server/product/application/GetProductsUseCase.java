@@ -1,5 +1,7 @@
 package kr.hhplus.be.server.product.application;
 
+import org.springframework.transaction.annotation.Transactional;
+
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -19,6 +21,7 @@ import lombok.RequiredArgsConstructor;
  * - "사용자가 재고를 확인한다"
  */
 @UseCase
+@Transactional(readOnly = true) // 조회 전용: dirty checking 생략 + 읽기 최적화
 @RequiredArgsConstructor
 public class GetProductsUseCase {
 

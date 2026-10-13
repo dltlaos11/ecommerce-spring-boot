@@ -59,8 +59,9 @@ public class UserCouponRepositoryJpaImpl implements UserCouponRepository {
         log.debug("💾 사용자 쿠폰 저장: userId = {}, couponId = {}, status = {}",
                 userCoupon.getUserId(), userCoupon.getCouponId(), userCoupon.getStatus());
 
-        // ✅ 변환 로직 없이 직접 저장
-        return jpaRepository.save(userCoupon);
+        // saveAndFlush: 유니크 제약(userId, couponId) 위반을 커밋 시점이 아닌 저장 시점에 감지
+        // → Service 레이어의 DataIntegrityViolationException catch(2차 방어)가 동작하도록 보장
+        return jpaRepository.saveAndFlush(userCoupon);
     }
 
     @Override

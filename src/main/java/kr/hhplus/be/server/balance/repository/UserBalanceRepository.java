@@ -57,27 +57,12 @@ public interface UserBalanceRepository {
 
     /**
      * 사용자 잔액 삭제
-     * 
+     *
      * @param userBalance 삭제할 잔액 정보
      */
     void delete(UserBalance userBalance);
 
-    /**
-     * 잔액 충전을 위한 트랜잭션 포함 저장
-     * UserBalance 저장과 BalanceHistory 저장을 하나의 트랜잭션으로 처리
-     * 
-     * @param userBalance 저장할 잔액 정보
-     * @param balanceHistory 저장할 잔액 이력
-     * @return 저장된 잔액 정보
-     */
-    UserBalance saveWithHistory(UserBalance userBalance, kr.hhplus.be.server.balance.domain.BalanceHistory balanceHistory);
-
-    /**
-     * 잔액 차감을 트랜잭션과 함께 처리 (분산락 환경에서)
-     * 
-     * @param userId 사용자 ID
-     * @param amount 차감 금액
-     * @param orderId 주문 ID
-     */
-    void deductBalanceWithTransaction(Long userId, java.math.BigDecimal amount, String orderId);
+    // saveWithHistory / deductBalanceWithTransaction 제거
+    // - 여러 쓰기를 묶는 트랜잭션 경계는 Service 레이어에서 관리
+    // - 저장소는 단일 작업 단위의 CRUD만 책임진다
 }
