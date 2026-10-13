@@ -1,5 +1,9 @@
 package kr.hhplus.be.server.ranking.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.ranking.dto.ProductRankingResponse;
 import kr.hhplus.be.server.ranking.service.ProductRankingService;
@@ -17,6 +21,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/ranking")
 @RequiredArgsConstructor
+@Tag(name = "상품 랭킹", description = "Redis Sorted Set 기반 실시간 인기 상품 랭킹 API. 주문 완료 시 커밋 후(AFTER_COMMIT) 판매 수량이 집계됩니다")
 public class RankingController {
 
     private final ProductRankingService rankingService;
@@ -27,8 +32,14 @@ public class RankingController {
      * @param limit 조회할 상품 수 (기본값: 10)
      */
     @GetMapping("/products/daily")
+    @Operation(summary = "일간 인기 상품 TOP 조회", description = """
+            오늘 판매 수량 기준 상위 상품을 반환합니다.
+
+            데이터 출처: Redis Sorted Set `ranking:product:daily:{yyyy-MM-dd}` (점수 = 누적 판매 수량)
+            집계 시점: 주문 트랜잭션 **커밋 후**. 주문이 실패하면 집계되지 않습니다.
+            """)
     public CommonResponse<List<ProductRankingResponse>> getDailyTopProducts(
-            @RequestParam(defaultValue = "10") int limit) {
+            @Parameter(description = "조회할 상품 수", example = "10") @RequestParam(defaultValue = "10") int limit) {
         
         log.info("📊 일간 TOP 랭킹 조회 요청: limit={}", limit);
         
@@ -45,8 +56,14 @@ public class RankingController {
      * @param limit 조회할 상품 수 (기본값: 10)
      */
     @GetMapping("/products/weekly")
+    @Operation(summary = "3일 집계 인기 상품 TOP 조회", description = """
+            오늘·어제·그저께 3일치 판매 수량을 합산한 상위 상품을 반환합니다.
+            (경로가 weekly이지만 실제 집계 기간은 **3일**입니다)
+
+            동작: 일간 키 3개를 `ZUNIONSTORE`로 합산해 `ranking:product:3days:{today}`에 저장 후 조회
+            """)
     public CommonResponse<List<ProductRankingResponse>> getWeeklyTopProducts(
-            @RequestParam(defaultValue = "10") int limit) {
+            @Parameter(description = "조회할 상품 수", example = "10") @RequestParam(defaultValue = "10") int limit) {
         
         log.info("📊 3일 집계 TOP 랭킹 조회 요청: limit={}", limit);
         
@@ -63,7 +80,13 @@ public class RankingController {
      * @param productId 상품 ID
      */
     @GetMapping("/products/{productId}/rank")
-    public CommonResponse<Long> getProductRank(@PathVariable Long productId) {
+    @Operation(summary = "특정 상품의 일간 순위 조회", description = """
+            해당 상품의 오늘 순위를 **1부터 시작하는 등수**로 반환합니다.
+
+            판매 이력이 없어 랭킹에 없는 상품이면 `data: null`을 반환합니다.
+            """)
+    public CommonResponse<Long> getProductRank(
+            @Parameter(description = "상품 ID", example = "1", required = true) @PathVariable Long productId) {
         
         log.info("📊 상품 랭킹 조회 요청: productId={}", productId);
         
@@ -84,7 +107,13 @@ public class RankingController {
      * @param date 초기화할 날짜 (YYYY-MM-DD 형식)
      */
     @DeleteMapping("/admin/clear")
-    public CommonResponse<Void> clearRankingData(@RequestParam String date) {
+    @Operation(summary = "랭킹 데이터 초기화 (관리자)", description = """
+            지정한 날짜의 일간 랭킹 키를 삭제합니다. 검증·테스트 후 정리용입니다.
+
+            날짜 형식이 잘못되면 400을 반환합니다.
+            """)
+    public CommonResponse<Void> clearRankingData(
+            @Parameter(description = "초기화할 날짜 (yyyy-MM-dd)", example = "2026-08-11", required = true) @RequestParam String date) {
         
         log.info("🗑️ 랭킹 데이터 초기화 요청: date={}", date);
         

@@ -53,7 +53,12 @@ public class ProductController {
    * 특정 상품 상세 조회
    */
   @GetMapping("/{productId}")
-  @Operation(summary = "상품 상세 조회", description = "특정 상품의 상세 정보를 조회합니다.")
+  @Operation(summary = "상품 상세 조회", description = """
+      특정 상품의 상세 정보를 조회합니다.
+
+      **캐시**: `products::{id}` 키로 Redis에 캐시됩니다. 주문으로 재고가 변경되면 무효화됩니다.
+      첫 조회는 DB, 이후는 캐시에서 응답합니다.
+      """)
   public CommonResponse<ProductResponse> getProduct(
       @Parameter(description = "상품 ID", example = "1", required = true) @PathVariable Long productId) {
 
@@ -88,7 +93,11 @@ public class ProductController {
    * 인기 상품 조회
    */
   @GetMapping("/popular")
-  @Operation(summary = "인기 상품 조회", description = "판매량 기준 인기 상품 상위 N개를 조회합니다.")
+  @Operation(summary = "인기 상품 조회", description = """
+      판매량 기준 인기 상품 상위 N개를 조회합니다. `popular-products::top10` 키로 캐시됩니다.
+
+      실시간 랭킹은 `GET /api/ranking/products/daily`(Redis Sorted Set)를 사용하세요.
+      """)
   public CommonResponse<List<PopularProductResponse>> getPopularProducts(
       @Parameter(description = "조회할 상품 개수", example = "5") @RequestParam(defaultValue = "5") int limit,
       @Parameter(description = "조회 기간 (일)", example = "7") @RequestParam(defaultValue = "30") int days) {

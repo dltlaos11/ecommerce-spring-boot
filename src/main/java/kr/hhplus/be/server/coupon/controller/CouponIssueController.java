@@ -1,5 +1,9 @@
 package kr.hhplus.be.server.coupon.controller;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueRequest;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueResponse;
@@ -14,18 +18,30 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
 
 /**
- * 쿠폰 발급 API 컨트롤러
+ * 비동기 쿠폰 발급 API 컨트롤러 (Redis + Kafka)
  */
 @Slf4j
 @RestController
 @RequestMapping("/api/coupons/async")
 @RequiredArgsConstructor
+@Tag(name = "쿠폰 발급 (비동기)", description = "Redis 원자연산으로 선착순을 즉시 판정하고, DB 반영은 Kafka로 위임하는 대용량 트래픽용 발급 API")
 public class CouponIssueController {
     
     private final RedisCouponService redisCouponService;
     
     @PostMapping("/issue")
     @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(summary = "비동기 쿠폰 발급 요청", description = """
+            선착순 판정을 Redis에서 즉시 끝내고 requestId를 반환합니다. (202 Accepted)
+
+            응답 시점에는 DB 반영이 **아직 완료되지 않았습니다.**
+            실제 발급 여부는 `GET /api/coupons/async/status/{requestId}`로 확인하세요.
+
+            처리 흐름: Redis 중복 확인(SISMEMBER) → 재고 차감(DECR) → 발급 기록(SADD)
+            → Kafka `coupon-issue` 토픽 발행 → Consumer가 DB에 영속화
+
+            사전 조건: `POST /api/coupons/async/{couponId}/initialize-stock`으로 Redis에 재고가 적재되어 있어야 합니다.
+            """)
     public CommonResponse<AsyncCouponIssueResponse> issueCouponAsync(
             @Valid @RequestBody AsyncCouponIssueRequest request) {
         
@@ -47,7 +63,17 @@ public class CouponIssueController {
     }
     
     @GetMapping("/status/{requestId}")
-    public CommonResponse<AsyncCouponIssueResponse> getIssueStatus(@PathVariable String requestId) {
+    @Operation(summary = "발급 요청 상태 조회 (폴링)", description = """
+            발급 요청 후 진행 상태를 확인합니다. Redis에 24시간 보관됩니다.
+
+            - `PENDING`: 접수됨, DB 반영 대기 중
+            - `COMPLETED`: DB 반영 완료. `issuedCouponId`와 `completedAt`이 채워집니다
+            - `FAILED`: Consumer 처리 실패
+
+            `requestedAt`과 `completedAt`의 차이가 요청부터 DB 반영까지 걸린 시간입니다.
+            """)
+    public CommonResponse<AsyncCouponIssueResponse> getIssueStatus(
+            @Parameter(description = "발급 요청 시 응답받은 requestId (UUID)", example = "3fc5e3b6-028a-40db-8422-83644c10baf7", required = true) @PathVariable String requestId) {
         
         log.debug("📊 쿠폰 발급 상태 조회: requestId={}", requestId);
         
@@ -65,7 +91,14 @@ public class CouponIssueController {
     }
     
     @PostMapping("/{couponId}/initialize-stock")
-    public CommonResponse<String> initializeCouponStock(@PathVariable Long couponId) {
+    @Operation(summary = "쿠폰 재고 Redis 적재 (관리자)", description = """
+            DB의 쿠폰 잔여 수량을 읽어 Redis에 `coupon:stock:{couponId}` 키로 적재합니다. (TTL 30일)
+
+            비동기 발급은 이 Redis 키를 기준으로 선착순을 판정하므로,
+            **비동기 발급 전에 반드시 한 번 호출해야 합니다.**
+            """)
+    public CommonResponse<String> initializeCouponStock(
+            @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId) {
         
         log.info("🔄 쿠폰 재고 초기화 요청: couponId={}", couponId);
         
@@ -83,6 +116,12 @@ public class CouponIssueController {
     }
     
     @GetMapping("/system/status")
+    @Operation(summary = "발급 시스템 상태 조회", description = """
+            Redis 대기열 크기를 반환합니다. 조회 실패 시에도 200으로 응답하며 상태 필드에 오류를 담습니다.
+
+            참고: 현재 발급 경로는 Kafka 기반이므로 이 대기열(ZSet)은 사용되지 않아 항상 0입니다.
+            Consumer 적체를 보려면 Kafka Consumer LAG을 확인하세요.
+            """)
     public CommonResponse<SystemStatusResponse> getSystemStatus() {
         
         try {
@@ -102,7 +141,13 @@ public class CouponIssueController {
     }
     
     @GetMapping("/{couponId}/stock")
-    public CommonResponse<CouponStockResponse> getCouponStock(@PathVariable Long couponId) {
+    @Operation(summary = "Redis 쿠폰 재고 조회", description = """
+            Redis에 적재된 현재 잔여 재고를 반환합니다. (DB 값이 아닌 Redis 실시간 값)
+
+            재고가 적재되지 않은 쿠폰이면 자동으로 초기화를 시도합니다.
+            """)
+    public CommonResponse<CouponStockResponse> getCouponStock(
+            @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId) {
         
         try {
             Integer currentStock = redisCouponService.getCurrentStock(couponId);

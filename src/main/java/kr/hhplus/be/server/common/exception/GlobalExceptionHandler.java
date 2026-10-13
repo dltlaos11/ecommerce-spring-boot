@@ -2,10 +2,13 @@ package kr.hhplus.be.server.common.exception;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import kr.hhplus.be.server.common.response.CommonResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -86,12 +89,41 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 요청 본문/파라미터 형식 오류 처리
+     *
+     * 깨진 JSON, 숫자 자리에 문자열 등 클라이언트 입력 문제 → 400
+     */
+    @ExceptionHandler({ HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class })
+    public ResponseEntity<CommonResponse<Void>> handleMalformedRequest(Exception e) {
+        log.warn("🚨 요청 형식 오류: {}", e.getMessage());
+
+        CommonResponse<Void> response = CommonResponse.error(
+                ErrorCode.INVALID_PARAMETER.getCode(),
+                "요청 형식이 올바르지 않습니다.");
+
+        return ResponseEntity.badRequest().body(response);
+    }
+
+    /**
      * 시스템 예외 처리
-     * 
+     *
      * 예상하지 못한 모든 예외 처리 (보안상 상세 정보 노출 금지)
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<CommonResponse<Void>> handleException(Exception e) {
+        // Spring MVC의 4xx 예외(필수 파라미터 누락, 없는 경로, 미지원 메서드 등)는 ErrorResponse로 상태를 들고 온다.
+        // 이를 500으로 바꾸면 클라이언트 실수가 서버 장애로 집계되므로 원래 상태를 유지한다.
+        if (e instanceof ErrorResponse errorResponse && errorResponse.getStatusCode().is4xxClientError()) {
+            log.warn("🚨 클라이언트 요청 오류: {}", e.getMessage());
+
+            ErrorCode errorCode = errorResponse.getStatusCode().value() == 404
+                    ? ErrorCode.NOT_FOUND
+                    : ErrorCode.INVALID_PARAMETER;
+
+            return ResponseEntity.status(errorResponse.getStatusCode())
+                    .body(CommonResponse.error(errorCode.getCode(), errorCode.getMessage()));
+        }
+
         log.error("🔥 예상치 못한 시스템 오류 발생", e);
 
         CommonResponse<Void> response = CommonResponse.error(

@@ -1,5 +1,7 @@
 package kr.hhplus.be.server.monitoring;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -19,6 +21,12 @@ import java.util.Set;
 @RestController
 @RequestMapping("/api/monitoring/redis")
 @RequiredArgsConstructor
+@Tag(name = "Redis 모니터링", description = """
+        검증·디버깅용 Redis 상태 조회 API. 운영 노출은 권장하지 않습니다.
+
+        ⚠️ 내부적으로 `KEYS` 명령을 사용합니다 (O(N), 전체 키 공간 순회).
+        키가 많은 환경에서는 Redis를 블로킹시킬 수 있으므로 로컬 검증 용도로만 사용하세요.
+        """)
 public class RedisMonitoringController {
 
     @Qualifier("cacheRedisTemplate")
@@ -28,8 +36,21 @@ public class RedisMonitoringController {
      * 현재 활성 락 상태 조회
      */
     @GetMapping("/locks")
+    @Operation(summary = "활성 분산락 조회", description = """
+            현재 잡혀 있는 Redisson 분산락을 조회합니다.
+
+            락 키 형식: `ecommerce:{도메인}:{액션}:{식별자}`
+            - `ecommerce:coupon:issue:{couponId}`
+            - `ecommerce:balance:charge:{userId}`
+            - `ecommerce:order:products:{정렬된 상품ID}`
+
+            락은 수십~수백 ms만 유지되므로 평상시에는 비어 있는 것이 정상입니다.
+            동시 요청을 발생시킨 상태에서 호출해야 관찰됩니다.
+            """)
     public Map<String, Object> getActiveLocks() {
-        Set<String> lockKeys = cacheRedisTemplate.keys("ecommerce:lock:*");
+        // Redisson 락 키는 ecommerce:coupon:issue:*, ecommerce:balance:charge:* 등의 형식이다.
+        // 과거 "ecommerce:lock:*"로 스캔해 실제 락이 하나도 잡히지 않았다.
+        Set<String> lockKeys = cacheRedisTemplate.keys("ecommerce:*");
         
         Map<String, Object> result = new HashMap<>();
         Map<String, Object> locks = new HashMap<>();
@@ -58,6 +79,14 @@ public class RedisMonitoringController {
      * 현재 캐시 상태 조회
      */
     @GetMapping("/cache")
+    @Operation(summary = "캐시 키 현황 조회", description = """
+            Spring Cache가 적재한 캐시 키 개수를 반환합니다.
+
+            - `products::{id}` — 상품 상세 캐시 (`@Cacheable(value = "products")`)
+            - `popular-products::top10` — 인기 상품 캐시
+
+            상품 상세를 한 번도 조회하지 않았다면 0입니다. `GET /api/v1/products/{id}` 호출 후 확인하세요.
+            """)
     public Map<String, Object> getCacheStatus() {
         Map<String, Object> result = new HashMap<>();
         
@@ -78,18 +107,27 @@ public class RedisMonitoringController {
      * Redis 키 패턴별 통계
      */
     @GetMapping("/stats")
+    @Operation(summary = "키 패턴별 통계", description = """
+            주요 키 패턴별 개수를 한 번에 반환합니다. 어떤 기능이 Redis를 쓰고 있는지 파악하는 용도입니다.
+
+            캐시(`products::*`), 락(`ecommerce:*`), 쿠폰(`coupon:*`), 랭킹(`ranking:*`), 메트릭(`ecommerce:metrics:*`)
+            """)
     public Map<String, Object> getRedisStats() {
         Map<String, Object> result = new HashMap<>();
         
         // 패턴별 키 개수 조회
         Map<String, Integer> keyPatterns = new HashMap<>();
         
+        // 실제로 앱이 사용하는 키 패턴 (과거 존재하지 않는 패턴을 스캔해 항상 0이 나왔다)
         String[] patterns = {
-            "products::*",
-            "popular-products::*", 
-            "ecommerce::product::*",
-            "ecommerce:lock:*",
-            "ecommerce:metrics:*"
+            "products::*", // 상품 상세 캐시
+            "popular-products::*", // 인기 상품 캐시
+            "coupon:stock:*", // 비동기 쿠폰 재고
+            "coupon:issued:*", // 비동기 쿠폰 중복방지 Set
+            "coupon:request:*", // 비동기 발급 요청 상태
+            "ranking:product:*", // 상품 랭킹 ZSet
+            "ecommerce:*", // 분산락
+            "ecommerce:metrics:*" // 캐시 히트/미스 메트릭
         };
         
         for (String pattern : patterns) {
@@ -107,6 +145,13 @@ public class RedisMonitoringController {
      * 테스트용 캐시 데이터 생성 
      */
     @GetMapping("/test-data")
+    @Operation(summary = "테스트용 더미 키 생성 (검증용)", description = """
+            모니터링 API가 동작하는지 확인하기 위한 더미 키를 만듭니다.
+            `products::1~5`(캐시 형식), `ecommerce:lock:test:1~5`(TTL 1분)
+
+            ⚠️ `products::1~5`는 **실제 캐시 키와 같은 형식**이라 실제 상품 캐시를 문자열로 덮어씁니다.
+            생성 후에는 `/cleanup`으로 정리하고, 상품 조회 API를 다시 호출해 캐시를 재적재하세요.
+            """)
     public Map<String, Object> createTestData() {
         // 테스트용 캐시 키들 생성
         for (int i = 1; i <= 5; i++) {
@@ -130,6 +175,12 @@ public class RedisMonitoringController {
      * 테스트 데이터 정리
      */
     @GetMapping("/cleanup")
+    @Operation(summary = "테스트 더미 키 정리", description = """
+            키 이름에 `test`가 포함된 키를 모두 삭제합니다.
+
+            ⚠️ `/test-data`가 만든 `products::1~5`는 이름에 `test`가 없어 **삭제되지 않습니다.**
+            해당 키는 `redis-cli del products::1` 등으로 직접 지우거나 상품 조회로 재적재하세요.
+            """)
     public Map<String, Object> cleanupTestData() {
         // 테스트 키들 정리
         Set<String> testKeys = cacheRedisTemplate.keys("*test*");

@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -136,6 +138,12 @@ public class CacheMetricsCollector {
 @RequestMapping("/api/monitoring")
 @RequiredArgsConstructor
 @Slf4j
+@Tag(name = "캐시/락 모니터링", description = """
+        캐시 히트율과 Redis 연결 상태를 조회하는 검증용 API.
+
+        `RedisMonitoringController`(KEYS 사용)와 달리 **SCAN**으로 키를 훑기 때문에
+        Redis를 블로킹하지 않습니다. 키가 많은 환경에서는 이쪽을 쓰세요.
+        """)
 class CacheMonitoringController {
 
     private final CacheMetricsCollector metricsCollector;
@@ -144,18 +152,37 @@ class CacheMonitoringController {
     private final RedisTemplate<String, Object> cacheRedisTemplate;
 
     @GetMapping("/cache/metrics")
+    @Operation(summary = "캐시 히트율 조회", description = """
+            오늘의 캐시 히트/미스 횟수와 히트율을 반환합니다.
+            (`ecommerce:metrics:cache:hit:{날짜}`, `...:miss:{날짜}` 카운터 기준)
+
+            같은 상품을 두 번 조회하면 두 번째가 히트로 잡혀야 정상입니다.
+            """)
     public Map<String, Object> getCacheMetrics() {
         return metricsCollector.getCacheMetrics();
     }
 
     @GetMapping("/redis/status")
+    @Operation(summary = "Redis 연결 상태 조회", description = """
+            Redis 연결 가능 여부와 서버 정보를 반환합니다.
+            앱이 어떤 Redis(단일/클러스터)에 붙어 있는지 확인할 때 유용합니다.
+            """)
     public Map<String, Object> getRedisStatus() {
         return metricsCollector.getRedisStatus();
     }
 
     @GetMapping("/locks/status")
+    @Operation(summary = "활성 분산락 조회 (SCAN)", description = """
+            현재 잡혀 있는 분산락을 SCAN으로 조회합니다.
+
+            락 키 형식: `ecommerce:coupon:issue:{couponId}`, `ecommerce:balance:charge:{userId}`,
+            `ecommerce:order:products:{정렬된 상품ID}`
+
+            락 유지 시간이 짧아 평상시엔 비어 있는 것이 정상입니다.
+            """)
     public Map<String, Object> getLockStatus() {
-        Set<String> lockKeys = metricsCollector.scanKeys("ecommerce:lock:*");
+        // 실제 락 키는 ecommerce:coupon:issue:* 등의 형식이라 "ecommerce:lock:*"으로는 잡히지 않는다.
+        Set<String> lockKeys = metricsCollector.scanKeys("ecommerce:*");
 
         Map<String, Object> lockStatus = new HashMap<>();
         if (lockKeys != null) {
@@ -177,6 +204,10 @@ class CacheMonitoringController {
     }
 
     @GetMapping("/performance/summary")
+    @Operation(summary = "성능 요약 (캐시+Redis+락)", description = """
+            캐시 히트율, Redis 상태, 활성 락 개수를 한 번에 반환합니다.
+            부하 테스트 중 주기적으로 호출해 추이를 보기 좋습니다.
+            """)
     public Map<String, Object> getPerformanceSummary() {
         Map<String, Object> summary = new HashMap<>();
 
@@ -189,7 +220,7 @@ class CacheMonitoringController {
         summary.put("redis", redisStatus);
 
         // 활성 락 개수 (SCAN 사용)
-        Set<String> lockKeys = metricsCollector.scanKeys("ecommerce:lock:*");
+        Set<String> lockKeys = metricsCollector.scanKeys("ecommerce:*");
         summary.put("activeLocks", lockKeys.size());
 
         return summary;
