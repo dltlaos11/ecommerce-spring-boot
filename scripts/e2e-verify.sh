@@ -25,7 +25,10 @@ MYSQL_C=${MYSQL_C:-ecommerce-spring-boot-mysql-1}
 REDIS_C=${REDIS_C:-redis-loadtest}
 KAFKA_C=${KAFKA_C:-kafka}
 TODAY=$(date +%F)
-BASE=$(( (RANDOM % 9000 + 1000) * 100 ))   # 실행마다 다른 사용자 ID 대역
+BASE=$(( (RANDOM % 9000 + 1000) * 10 ))    # 실행마다 다른 사용자 ID 대역 (10,000 ~ 105,030)
+# macOS seq는 1,000,000 이상을 지수 표기(1.0006e+06)로 출력해 URL의 userId가 깨진다.
+# ID 대역을 100만 미만으로 두고, seq도 항상 정수로 출력하게 감싼다.
+seq() { command seq -f '%.0f' "$@"; }
 
 APP_LOG=${APP_LOG:-}
 LOG_START=0; [[ -n "$APP_LOG" && -f "$APP_LOG" ]] && LOG_START=$(wc -l < "$APP_LOG")
@@ -210,6 +213,30 @@ ORDERS_OK=$((ORDERS_OK+OK_CNT))
 check "재고 감소 = 성공 건수 × 3 (성공 ${OK_CNT}건)" "$(( S0 - S1 ))" "$(( OK_CNT * 3 ))"
 check "재고 음수 아님" "$([[ $S1 -ge 0 ]] && echo yes)" "yes"
 check "가능한 최대치만큼 판매 (min(5, 재고/3))" "$OK_CNT" "$(( S0/3 < 5 ? S0/3 : 5 ))"
+
+# -----------------------------------------------------------------------------
+section "8-2. 동시성 — 상품 구성이 다른 주문이 같은 상품을 동시에 구매"
+# 모든 주문의 상품 목록이 같으면 락 키도 같아 문제가 드러나지 않는다.
+# [9]와 [8,9]처럼 목록은 다르고 상품이 겹치는 경우, 과거에는 락 키가 달라 차감이 사라졌다.
+SOLD9_0=$(sql "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE product_id=9")
+SOLD8_0=$(sql "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE product_id=8")
+S9=$(stock 9); S8=$(stock 8)
+for u in $(seq $((BASE+5001)) $((BASE+5040))); do
+  post /api/v1/users/$u/balance/charge '{"amount":1000000}' >/dev/null
+done
+OVERLAP=$( (for u in $(seq $((BASE+5001)) $((BASE+5020))); do echo "$u 9"; done
+            for u in $(seq $((BASE+5021)) $((BASE+5040))); do echo "$u 8,9"; done) | xargs -P 40 -L1 sh -c '
+  if [ "$1" = "9" ]; then body="{\"userId\":$0,\"items\":[{\"productId\":9,\"quantity\":1}]}"
+  else body="{\"userId\":$0,\"items\":[{\"productId\":8,\"quantity\":1},{\"productId\":9,\"quantity\":1}]}"; fi
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST '"$B"'/api/v1/orders -H "Content-Type: application/json" -d "$body"')
+OK_CNT=$(echo "$OVERLAP" | grep -c '^201$')
+ORDERS_OK=$((ORDERS_OK+OK_CNT))
+SOLD9=$(( $(sql "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE product_id=9") - SOLD9_0 ))
+SOLD8=$(( $(sql "SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE product_id=8") - SOLD8_0 ))
+# 재고가 바닥나면 일부는 정상적으로 실패한다. 핵심은 성공 수가 아니라 "재고 감소 = 판매 수량" 불변식
+check "겹치는 주문 처리됨 (40건 중 성공 ${OK_CNT}건)" "$([[ $OK_CNT -gt 0 ]] && echo yes)" "yes"
+check "상품 9: 재고 감소 = 판매 수량 (차감 분실 0)" "$(( S9 - $(stock 9) ))" "$SOLD9"
+check "상품 8: 재고 감소 = 판매 수량" "$(( S8 - $(stock 8) ))" "$SOLD8"
 
 # -----------------------------------------------------------------------------
 section "9. 동시성 — 같은 사용자 동시 충전 (Lost Update 방지)"

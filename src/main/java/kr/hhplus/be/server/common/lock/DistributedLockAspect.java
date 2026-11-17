@@ -1,6 +1,7 @@
 package kr.hhplus.be.server.common.lock;
 
 import java.lang.reflect.Method;
+import java.util.List;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -8,6 +9,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.redisson.api.RLock;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -20,6 +22,7 @@ import org.springframework.util.StringUtils;
  * 실행 순서: 분산락 획득 → 트랜잭션 시작 → 비즈니스 로직 → 트랜잭션 커밋 → 분산락 해제
  * @Order(HIGHEST_PRECEDENCE): 같은 메서드에 @Transactional이 함께 붙어도
  * 락 Aspect가 항상 트랜잭션 프록시보다 바깥에서 동작하도록 순서를 강제한다.
+ * (락이 커밋 전에 풀리면 다른 요청이 커밋 전 값을 읽어 lost update가 생긴다)
  */
 @Aspect
 @Component
@@ -38,58 +41,48 @@ public class DistributedLockAspect {
         Method method = signature.getMethod();
         DistributedLock distributedLock = method.getAnnotation(DistributedLock.class);
 
-        String lockKey = generateLockKey(joinPoint, distributedLock);
-        
-        boolean acquired = false;
+        List<String> lockKeys = resolveLockKeys(joinPoint, distributedLock);
+
+        RLock lock = lockService.tryLockAll(lockKeys, distributedLock.waitTime(), distributedLock.leaseTime());
+        if (lock == null) {
+            throw new DistributedLockException("분산락 획득 실패: " + lockKeys);
+        }
+
         try {
-            // 분산락 획득 시도
-            acquired = lockService.tryLockWithTimeout(
-                lockKey,
-                distributedLock.waitTime(),
-                distributedLock.leaseTime()
-            );
-            
-            if (!acquired) {
-                throw new DistributedLockException("분산락 획득 실패: " + lockKey);
-            }
-            
-            log.debug("분산락 AOP: 락 획득 성공, 비즈니스 로직 실행 시작 - {}", lockKey);
-            
-            // 비즈니스 로직 실행
+            log.debug("분산락 AOP: 락 획득 성공, 비즈니스 로직 실행 시작 - {}", lockKeys);
             return joinPoint.proceed();
-            
         } finally {
-            if (acquired) {
-                lockService.releaseLock(lockKey);
-                log.debug("분산락 AOP: 락 해제 완료 - {}", lockKey);
-            }
+            lockService.unlock(lock, lockKeys);
+            log.debug("분산락 AOP: 락 해제 완료 - {}", lockKeys);
         }
     }
-    
+
     /**
-     * 락 키 생성 (우선순위 순)
-     * 1. 메서드 인자 중 Lockable 구현체 - 무상태 방식 (권장)
-     * 2. 대상 빈의 Lockable 구현 - 레거시 방식 (싱글톤 상태 의존 주의)
-     * 3. 어노테이션의 고정 key 값
+     * 락 키 결정 (우선순위 순)
+     * 1. 메서드 인자 중 Lockable 구현체 - 무상태 방식
+     * 2. 어노테이션의 고정 key 값
      * 어느 것도 없으면 예외 - 조용히 전역 키로 퇴화하는 것을 방지 (fail-fast)
+     *
+     * 키를 정렬·중복 제거해 획득 순서를 고정한다. 주문 [1,2]와 [2,1]이 서로 반대 순서로
+     * 락을 잡으면 서로를 영원히 기다리는 데드락이 생길 수 있기 때문이다.
+     *
+     * 과거에는 "대상 빈이 Lockable을 구현"하는 방식도 지원했으나, 싱글톤 빈 필드에
+     * 요청 상태를 담게 만들어(동시 요청 간 덮어쓰기) 제거했다.
      */
-    private String generateLockKey(ProceedingJoinPoint joinPoint, DistributedLock distributedLock) {
-        // 1순위: 인자가 락 키를 직접 제공 (무상태)
+    private List<String> resolveLockKeys(ProceedingJoinPoint joinPoint, DistributedLock distributedLock) {
         for (Object arg : joinPoint.getArgs()) {
             if (arg instanceof Lockable lockable) {
-                return lockable.getLockKey();
+                List<String> keys = lockable.getLockKeys().stream().distinct().sorted().toList();
+                if (keys.isEmpty()) {
+                    throw new DistributedLockException(
+                            "락 키가 비어 있습니다: " + joinPoint.getSignature().toShortString());
+                }
+                return keys;
             }
         }
 
-        // 2순위: 대상 빈이 Lockable 구현 (레거시)
-        Object target = joinPoint.getTarget();
-        if (target instanceof Lockable lockable) {
-            return lockable.getLockKey(joinPoint.getArgs());
-        }
-
-        // 3순위: 어노테이션의 고정 key
         if (StringUtils.hasText(distributedLock.key())) {
-            return distributedLock.key();
+            return List.of(distributedLock.key());
         }
 
         throw new DistributedLockException(

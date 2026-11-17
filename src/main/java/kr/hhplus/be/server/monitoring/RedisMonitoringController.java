@@ -42,7 +42,7 @@ public class RedisMonitoringController {
             락 키 형식: `ecommerce:{도메인}:{액션}:{식별자}`
             - `ecommerce:coupon:issue:{couponId}`
             - `ecommerce:balance:charge:{userId}`
-            - `ecommerce:order:products:{정렬된 상품ID}`
+            - `ecommerce:product:{productId}` (주문 시 상품마다 하나씩)
 
             락은 수십~수백 ms만 유지되므로 평상시에는 비어 있는 것이 정상입니다.
             동시 요청을 발생시킨 상태에서 호출해야 관찰됩니다.

@@ -141,6 +141,66 @@ class DistributedLockIntegrationTest {
     }
 
     @Test
+    @DisplayName("상품 구성이 다른 주문이 같은 상품을 동시에 살 때도 재고가 정확하다")
+    void 상품_구성이_다른_주문이_겹치는_상품을_동시에_주문해도_재고가_정확하다() throws InterruptedException {
+        // Given: 주문 [A] 20건과 주문 [A, B] 20건이 상품 A를 놓고 경쟁
+        // 과거 락 키는 "상품 목록 전체" 하나였다(products:A / products:A,B).
+        // 키가 달라 서로 막지 못했고, 실측에서 판매 40개 중 18개의 재고 차감이 사라졌다.
+        Product productA = testDataHelper.createTestProduct("겹침 상품 A", BigDecimal.valueOf(1000), 100);
+        Product productB = testDataHelper.createTestProduct("겹침 상품 B", BigDecimal.valueOf(1000), 100);
+
+        int ordersPerGroup = 20;
+        int threadCount = ordersPerGroup * 2;
+        long firstUserId = 9001L;
+        for (int i = 0; i < threadCount; i++) {
+            testDataHelper.createUserBalanceWithAmount(firstUserId + i, BigDecimal.valueOf(100000));
+        }
+
+        ExecutorService executorService = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(threadCount);
+        AtomicInteger onlyASuccess = new AtomicInteger();
+        AtomicInteger bothSuccess = new AtomicInteger();
+
+        // When: 모든 스레드를 대기시킨 뒤 동시에 출발
+        for (int i = 0; i < threadCount; i++) {
+            final long userId = firstUserId + i;
+            final boolean onlyA = i < ordersPerGroup;
+            executorService.submit(() -> {
+                try {
+                    start.await();
+                    List<OrderItemRequest> items = onlyA
+                            ? List.of(new OrderItemRequest(productA.getId(), 1))
+                            : List.of(new OrderItemRequest(productB.getId(), 1),
+                                    new OrderItemRequest(productA.getId(), 1));
+                    createOrderUseCase.execute(
+                            new kr.hhplus.be.server.order.application.CreateOrderCommand(
+                                    new CreateOrderRequest(userId, items, null)));
+                    (onlyA ? onlyASuccess : bothSuccess).incrementAndGet();
+                } catch (Exception e) {
+                    log.debug("주문 실패: {}", e.getMessage());
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+        start.countDown();
+        done.await();
+        executorService.shutdown();
+
+        // Then: 성공한 주문 수만큼 정확히 차감 (재고가 충분하므로 전부 성공해야 함)
+        int stockA = productRepository.findById(productA.getId()).orElseThrow().getStockQuantity();
+        int stockB = productRepository.findById(productB.getId()).orElseThrow().getStockQuantity();
+
+        log.info("겹침 주문 결과 - [A] 성공: {}, [A,B] 성공: {}, A 재고: {}, B 재고: {}",
+                onlyASuccess.get(), bothSuccess.get(), stockA, stockB);
+
+        assertThat(onlyASuccess.get() + bothSuccess.get()).isEqualTo(threadCount);
+        assertThat(stockA).isEqualTo(100 - (onlyASuccess.get() + bothSuccess.get()));
+        assertThat(stockB).isEqualTo(100 - bothSuccess.get());
+    }
+
+    @Test
     @DisplayName("동시 쿠폰 발급 시 분산락으로 중복 발급 방지")
     void 동시_쿠폰_발급시_분산락으로_중복_발급_방지() throws InterruptedException {
         // Given

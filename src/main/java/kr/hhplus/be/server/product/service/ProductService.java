@@ -10,30 +10,27 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 import kr.hhplus.be.server.common.exception.ErrorCode;
-import kr.hhplus.be.server.common.lock.DistributedLock;
-import kr.hhplus.be.server.common.lock.Lockable;
 import kr.hhplus.be.server.order.domain.OrderItem;
 import kr.hhplus.be.server.order.repository.OrderItemRepository;
 import kr.hhplus.be.server.product.cache.ProductCacheService;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.dto.PopularProductResponse;
 import kr.hhplus.be.server.product.dto.ProductResponse;
+import kr.hhplus.be.server.product.exception.InsufficientStockException;
 import kr.hhplus.be.server.product.exception.ProductNotFoundException;
 import kr.hhplus.be.server.product.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
-// 분산락 + 캐시 기반 상품 관리
+// 캐시 기반 상품 관리. 재고 차감은 DB 원자적 UPDATE로 보호한다
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class ProductService implements Lockable {
+public class ProductService {
 
     private final ProductRepository productRepository;
     private final OrderItemRepository orderItemRepository;
     private final ProductCacheService productCacheService;
-
-    private Long currentProductId; // 현재 처리 중인 상품 ID
 
     public List<ProductResponse> getAllProducts() {
         List<Product> products = productRepository.findAll();
@@ -148,16 +145,29 @@ public class ProductService implements Lockable {
         return product.hasEnoughStock(quantity);
     }
 
-    // 분산락 기반 재고 차감 (비관적 락 제거)
-    @DistributedLock(key = "ecommerce:product:stock", waitTime = 3000, leaseTime = 5000)
+    /**
+     * 재고 차감 - DB 원자적 UPDATE ("재고가 충분할 때만 줄여라")
+     *
+     * 동시성은 두 겹으로 막는다.
+     * 1. 주문 UseCase의 상품별 분산락: 같은 상품을 사는 주문을 트랜잭션 단위로 직렬화
+     * 2. 이 원자적 UPDATE: 락이 빠지거나 잘못돼도 재고가 음수가 되거나 차감이 사라지지 않음
+     *
+     * 과거에는 여기에 고정 키 분산락을 걸고 "읽고 → 계산하고 → 저장"했다.
+     * 그 락은 트랜잭션 커밋 전에 풀려서, 다음 요청이 커밋 전 재고를 읽어 차감이 사라졌다.
+     */
     public void reduceStock(Long productId, int quantity) {
-        this.currentProductId = productId;
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("차감할 수량은 0보다 커야 합니다.");
+        }
 
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ProductNotFoundException(ErrorCode.PRODUCT_NOT_FOUND));
-
-        product.reduceStock(quantity);
-        productRepository.save(product);
+        if (!productRepository.decreaseStock(productId, quantity)) {
+            // 실패 사유 구분: 없는 상품(404)인지 재고 부족(400)인지
+            Product product = productRepository.findById(productId)
+                    .orElseThrow(() -> new ProductNotFoundException(ErrorCode.PRODUCT_NOT_FOUND));
+            throw new InsufficientStockException(
+                    ErrorCode.INSUFFICIENT_STOCK,
+                    "재고 부족: 요청 수량 " + quantity + ", 현재 재고 " + product.getStockQuantity());
+        }
 
         // 재고 변경 시 캐시 무효화
         productCacheService.evictProductCache(productId);
@@ -242,24 +252,5 @@ public class ProductService implements Lockable {
             this.totalQuantity = totalQuantity;
             this.totalAmount = totalAmount;
         }
-    }
-
-    @Override
-    public String getLockKey() {
-        if (currentProductId != null) {
-            return "ecommerce:product:stock:" + currentProductId;
-        }
-        return "ecommerce:product:stock:default";
-    }
-
-    @Override
-    public String getLockKey(Object[] methodArgs) {
-        // AOP에서 메서드 파라미터 전달받아 정확한 키 생성
-        if (methodArgs != null && methodArgs.length > 0 && methodArgs[0] instanceof Long) {
-            Long productId = (Long) methodArgs[0];
-            return "ecommerce:product:stock:" + productId;
-        }
-        // fallback to default implementation
-        return getLockKey();
     }
 }

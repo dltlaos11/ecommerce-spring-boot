@@ -3,6 +3,8 @@ package kr.hhplus.be.server.product.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -156,54 +158,60 @@ class ProductServiceTest {
     }
 
     @Test
-    @DisplayName("재고 차감 성공 - 충분한 재고가 있을 때 재고가 정상적으로 차감된다")
+    @DisplayName("재고 차감 성공 - DB 원자적 차감이 성공하면 캐시를 무효화한다")
     void 재고차감_성공() {
-        // Given
+        // Given: 원자적 UPDATE가 1행을 바꿈 (재고 충분)
         Long productId = 1L;
-        Product product = createTestProduct(productId, "테스트 상품", "10000", 10);
+        when(productRepository.decreaseStock(productId, 3)).thenReturn(true);
 
-        // findById 호출 시 상품 반환 (분산락은 AOP에서 처리)
-        when(productRepository.findById(productId)).thenReturn(Optional.of(product));
-
-        // save 호출 시 저장된 상품 그대로 반환
-        when(productRepository.save(any(Product.class))).thenReturn(product);
-
-        // When: 3개 차감
+        // When
         productService.reduceStock(productId, 3);
 
-        // Then: 재고가 7개로 줄어들었는지 확인
-        assertThat(product.getStockQuantity()).isEqualTo(7);
+        // Then: "읽고 → 계산하고 → 저장"하지 않는다 (그 사이에 다른 트랜잭션이 끼어들 수 있음)
+        verify(productRepository, never()).save(any());
 
-        // Mock 호출 검증
-        verify(productRepository).findById(productId);
-        verify(productRepository).save(product);
-        verify(productCacheService).evictProductCache(productId);
-
-        // 호출 순서 검증
         var inOrder = inOrder(productRepository, productCacheService);
-        inOrder.verify(productRepository).findById(productId);
-        inOrder.verify(productRepository).save(product);
+        inOrder.verify(productRepository).decreaseStock(productId, 3);
         inOrder.verify(productCacheService).evictProductCache(productId);
     }
 
     @Test
-    @DisplayName("재고 차감 실패 - 재고보다 많은 수량을 차감하려 할 때 예외가 발생한다")
+    @DisplayName("재고 차감 실패 - 재고가 부족하면 예외가 발생하고 캐시는 그대로 둔다")
     void 재고차감_실패_재고부족() {
-        // Given: 재고가 5개인 상품
+        // Given: 원자적 UPDATE가 0행 (재고 5 < 요청 10)
         Long productId = 1L;
         Product product = createTestProduct(productId, "테스트 상품", "10000", 5);
-
+        when(productRepository.decreaseStock(productId, 10)).thenReturn(false);
         when(productRepository.findById(productId)).thenReturn(Optional.of(product));
 
-        // When & Then: 10개 차감 시도 → 예외 발생
+        // When & Then
         assertThatThrownBy(() -> productService.reduceStock(productId, 10))
-                .isInstanceOf(InsufficientStockException.class);
+                .isInstanceOf(InsufficientStockException.class)
+                .hasMessageContaining("현재 재고 5");
 
-        // 재고는 변하지 않아야 함
-        assertThat(product.getStockQuantity()).isEqualTo(5);
+        verify(productCacheService, never()).evictProductCache(any());
+    }
 
-        // save는 호출되지 않아야 함 (예외 발생으로 중단됨)
-        verify(productRepository, never()).save(any());
+    @Test
+    @DisplayName("재고 차감 실패 - 없는 상품이면 재고 부족이 아니라 상품 없음 예외가 발생한다")
+    void 재고차감_실패_없는상품() {
+        // Given: 원자적 UPDATE는 없는 상품에도 0행을 반환하므로 사유를 구분해야 한다
+        Long productId = 999L;
+        when(productRepository.decreaseStock(productId, 1)).thenReturn(false);
+        when(productRepository.findById(productId)).thenReturn(Optional.empty());
+
+        // When & Then
+        assertThatThrownBy(() -> productService.reduceStock(productId, 1))
+                .isInstanceOf(ProductNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("재고 차감 실패 - 차감 수량이 0 이하면 DB를 호출하지 않는다")
+    void 재고차감_실패_잘못된수량() {
+        assertThatThrownBy(() -> productService.reduceStock(1L, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        verify(productRepository, never()).decreaseStock(anyLong(), anyInt());
     }
 
     @Test

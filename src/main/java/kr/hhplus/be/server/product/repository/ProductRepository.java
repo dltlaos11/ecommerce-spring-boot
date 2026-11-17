@@ -64,7 +64,12 @@ public interface ProductRepository {
      */
     void deleteById(Long id);
 
-    // 비관적 락 메서드 제거 - 분산락으로 대체
+    /**
+     * 재고를 원자적으로 차감한다. 재고가 충분할 때만 줄인다.
+     *
+     * @return 차감했으면 true, 재고 부족이거나 없는 상품이면 false
+     */
+    boolean decreaseStock(Long productId, int quantity);
 
     /**
      * 상품명으로 검색

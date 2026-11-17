@@ -256,9 +256,11 @@ docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication home
 
 **락 키 확인** — 앱 로그에서:
 ```
-분산락 획득 성공: ecommerce:order:products:2
+분산락 획득 성공: [ecommerce:product:2]
 ```
-사용자 ID가 아니라 **주문 대상 상품 ID 기준**입니다. 여러 사용자가 같은 상품 재고를 경쟁하므로 사용자별 락으로는 재고를 못 지킵니다. 상품이 여러 개면 정렬된 목록이 됩니다 (`...:products:2,9` — 데드락 방지).
+사용자 ID가 아니라 **주문 대상 상품 ID 기준**입니다. 여러 사용자가 같은 상품 재고를 경쟁하므로 사용자별 락으로는 재고를 못 지킵니다. 상품이 여러 개면 **상품마다 락을 하나씩, 정렬한 순서로 모두** 잡습니다 (`[ecommerce:product:2, ecommerce:product:9]`). 정렬은 두 주문이 서로 반대 순서로 락을 잡아 영원히 기다리는 데드락을 막기 위해서입니다.
+
+> 과거에는 상품 목록 전체를 키 하나(`ecommerce:order:products:2,9`)로 만들어서, 상품 9를 함께 사는 주문이라도 목록이 다르면 서로 막지 못했습니다(판매 40개 중 18개 차감 분실). 지금은 재고 차감 자체도 `UPDATE ... WHERE stock >= ?` 원자적 쿼리라, 락이 잘못돼도 재고가 틀어지지 않습니다. 확인 방법은 6-3을 보세요.
 
 **롤백 검증 (중요)**
 ```bash
@@ -309,7 +311,7 @@ curl -s -X POST "$B/api/coupons/async/issue" \
 
 | 용도 | 키 형식 | 자료구조 | 만든 주체 |
 |---|---|---|---|
-| **분산락** | `ecommerce:coupon:issue:{couponId}`<br>`ecommerce:balance:charge:{userId}`<br>`ecommerce:order:products:{정렬된ID}` | String (Redisson 내부) | Redisson |
+| **분산락** | `ecommerce:coupon:issue:{couponId}`<br>`ecommerce:balance:charge:{userId}`<br>`ecommerce:product:{productId}` (주문, 상품마다) | Hash (Redisson 내부) | Redisson |
 | **캐시** | `products::{id}`, `popular-products::top10` | String (JSON) | Spring Cache |
 | **쿠폰 재고/중복** | `coupon:stock:{couponId}`<br>`coupon:issued:{couponId}`<br>`coupon:request:{requestId}` | String / Set / String | `RedisCouponService` |
 | **랭킹** | `ranking:product:daily:{yyyy-MM-dd}`<br>`ranking:product:3days:...` | Sorted Set | `ProductRankingService` |
@@ -674,6 +676,32 @@ echo
 # 재고가 음수가 아니고, 성공 건수 × 3 만큼만 줄었는지
 curl -s "$B/api/v1/products/1" | jq -r '.data.stockQuantity'
 ```
+
+### 6-3. 상품 구성이 다른 주문이 같은 상품을 살 때
+
+6-2처럼 모두 같은 상품 목록이면 락 키가 같아서 문제가 드러나지 않습니다. **목록이 다르지만 상품이 겹치는** 경우가 진짜 시험대입니다.
+
+```bash
+# 상품 9를 [9]로 사는 주문 20건 + [8,9]로 사는 주문 20건을 동시에
+for u in $(seq 7001 7040); do
+  curl -s -o /dev/null -X POST "$B/api/v1/users/$u/balance/charge" \
+    -H 'Content-Type: application/json' -d '{"amount":1000000}'
+done
+
+S9=$(curl -s "$B/api/v1/products/9" | jq .data.stockQuantity)
+( for u in $(seq 7001 7020); do echo "$u 9"; done
+  for u in $(seq 7021 7040); do echo "$u 8,9"; done ) | xargs -P 40 -L1 sh -c '
+  if [ "$1" = "9" ]; then body="{\"userId\":$0,\"items\":[{\"productId\":9,\"quantity\":1}]}"
+  else body="{\"userId\":$0,\"items\":[{\"productId\":8,\"quantity\":1},{\"productId\":9,\"quantity\":1}]}"; fi
+  curl -s -o /dev/null -X POST '"$B"'/api/v1/orders -H "Content-Type: application/json" -d "$body"'
+
+# 판매 수량(order_items 합계)과 재고 감소량이 같아야 함
+echo "재고 감소: $((S9 - $(curl -s "$B/api/v1/products/9" | jq .data.stockQuantity)))"
+docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication homeplus -N \
+  -e "SELECT SUM(quantity) FROM order_items WHERE product_id=9;"
+```
+
+수정 전에는 40개를 팔고 재고가 22개만 줄었습니다. 앱 로그에서 `[8,9]` 주문이 `[ecommerce:product:8, ecommerce:product:9]` 두 락을 함께 잡는 것을 볼 수 있습니다.
 
 ---
 

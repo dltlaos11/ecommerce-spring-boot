@@ -176,7 +176,7 @@ class CacheMonitoringController {
             현재 잡혀 있는 분산락을 SCAN으로 조회합니다.
 
             락 키 형식: `ecommerce:coupon:issue:{couponId}`, `ecommerce:balance:charge:{userId}`,
-            `ecommerce:order:products:{정렬된 상품ID}`
+            `ecommerce:product:{productId}` (주문 시 상품마다)
 
             락 유지 시간이 짧아 평상시엔 비어 있는 것이 정상입니다.
             """)
