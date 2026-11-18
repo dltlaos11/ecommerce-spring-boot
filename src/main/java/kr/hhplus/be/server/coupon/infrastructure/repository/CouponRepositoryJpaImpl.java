@@ -7,6 +7,8 @@ import java.util.Optional;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.repository.CouponRepository;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,23 @@ import lombok.extern.slf4j.Slf4j;
 public class CouponRepositoryJpaImpl implements CouponRepository {
 
     private final CouponJpaRepository jpaRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Override
+    @Transactional
+    public boolean increaseIssuedQuantity(Long couponId) {
+        if (jpaRepository.increaseIssuedQuantity(couponId, LocalDateTime.now()) == 0) {
+            return false;
+        }
+        // 벌크 UPDATE는 영속성 컨텍스트를 거치지 않으므로, 이미 읽어 둔 쿠폰을 DB 값으로 맞춘다
+        Coupon coupon = entityManager.find(Coupon.class, couponId);
+        if (coupon != null) {
+            entityManager.refresh(coupon);
+        }
+        return true;
+    }
 
     @Override
     @Transactional(readOnly = true)

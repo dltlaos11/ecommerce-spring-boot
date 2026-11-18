@@ -13,6 +13,7 @@ import org.redisson.api.RLock;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 /**
@@ -40,6 +41,16 @@ public class DistributedLockAspect {
         MethodSignature signature = (MethodSignature) joinPoint.getSignature();
         Method method = signature.getMethod();
         DistributedLock distributedLock = method.getAnnotation(DistributedLock.class);
+
+        // 순서 안전장치: 락은 반드시 트랜잭션 바깥에서 먼저 잡아야 한다.
+        // @Order는 "이 메서드에 걸린 Aspect끼리"의 순서만 보장한다. 호출하는 쪽이 이미 트랜잭션을 열고
+        // 들어오면 락이 커밋 전에 풀려, 다른 요청이 커밋 전 값을 읽는다 (경고 없이 조용히 틀어짐).
+        // 규칙만으로는 같은 종류의 실수를 두 번 겪었기 때문에, 어기면 즉시 실패하게 한다.
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException(
+                    "이미 열린 트랜잭션 안에서 분산락을 잡으려 했습니다. 락은 트랜잭션보다 먼저 잡아야 합니다 "
+                            + "(락 해제가 커밋보다 먼저 일어남): " + joinPoint.getSignature().toShortString());
+        }
 
         List<String> lockKeys = resolveLockKeys(joinPoint, distributedLock);
 

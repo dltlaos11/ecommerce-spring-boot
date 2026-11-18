@@ -51,7 +51,7 @@ public class CreateOrderUseCase {
      * (예: 잔액 차감 후 재고 차감이 실패하면 전체 롤백 - 부분 결제 방지)
      * 실행 순서는 Aspect @Order로 보장: 분산락 획득 → 트랜잭션 시작 → 커밋 → 락 해제
      */
-    @DistributedLock(waitTime = 5000, leaseTime = 10000)
+    @DistributedLock(waitTime = 5000)
     @Transactional
     public OrderResponse execute(CreateOrderCommand command) {
         CreateOrderRequest request = command.request();

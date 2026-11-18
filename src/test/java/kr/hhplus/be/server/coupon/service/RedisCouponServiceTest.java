@@ -255,24 +255,40 @@ class RedisCouponServiceTest {
     }
 
     @Test
-    @DisplayName("쿠폰 재고 초기화가 정상 동작한다")
+    @DisplayName("쿠폰 재고 적재 - 재고 키가 없으면 DB 잔여 수량으로 적재한다")
     void initializeCouponStock_ShouldInitializeCorrectly() {
         // Given
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-
         Long couponId = 100L;
-        Coupon mockCoupon = createMockCoupon(couponId, 50); // 남은 재고 50개
-
+        Coupon mockCoupon = createMockCoupon(couponId, 50); // 남은 재고 50개 (중첩 스터빙을 피하려 먼저 생성)
         when(couponRepository.findById(couponId)).thenReturn(Optional.of(mockCoupon));
+        when(valueOperations.setIfAbsent(eq("coupon:stock:" + couponId), eq("50"), any())).thenReturn(true);
 
         // When
-        redisCouponService.initializeCouponStock(couponId);
+        boolean loaded = redisCouponService.initializeCouponStock(couponId);
 
         // Then
-        verify(valueOperations).set(
-                eq("coupon:stock:" + couponId),
-                eq("50"),
-                any());
+        assertThat(loaded).isTrue();
+        verify(valueOperations, never()).set(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("쿠폰 재고 적재 - 이미 운영 중인 재고 키는 덮어쓰지 않는다")
+    void initializeCouponStock_ShouldNotOverwriteLiveCounter() {
+        // Given: 이미 20장 나가 Redis 재고는 30인데, DB 잔여 수량은 컨슈머 처리 전이라 50으로 보임
+        // 과거에는 SET으로 덮어써 재고가 50으로 늘어났다
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        Long couponId = 100L;
+        Coupon mockCoupon = createMockCoupon(couponId, 50); // 남은 재고 50개 (중첩 스터빙을 피하려 먼저 생성)
+        when(couponRepository.findById(couponId)).thenReturn(Optional.of(mockCoupon));
+        when(valueOperations.setIfAbsent(eq("coupon:stock:" + couponId), eq("50"), any())).thenReturn(false);
+
+        // When
+        boolean loaded = redisCouponService.initializeCouponStock(couponId);
+
+        // Then
+        assertThat(loaded).isFalse();
+        verify(valueOperations, never()).set(anyString(), anyString(), any());
     }
 
     @Test

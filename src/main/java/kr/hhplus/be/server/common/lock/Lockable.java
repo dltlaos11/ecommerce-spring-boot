@@ -14,7 +14,7 @@ public interface Lockable {
     /**
      * 락 키를 생성한다.
      * 형식: 서버명:기능:식별자
-     * 예: "ecommerce:balance:charge:123"
+     * 예: "ecommerce:user:123" (키 이름은 LockKeys에 모아 정의)
      */
     String getLockKey();
 

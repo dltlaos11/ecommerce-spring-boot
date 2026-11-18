@@ -1,11 +1,14 @@
 package kr.hhplus.be.server.coupon.infrastructure.repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
 import kr.hhplus.be.server.coupon.repository.UserCouponRepository;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +25,22 @@ import lombok.extern.slf4j.Slf4j;
 public class UserCouponRepositoryJpaImpl implements UserCouponRepository {
 
     private final UserCouponJpaRepository jpaRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Override
+    @Transactional
+    public boolean markUsed(Long userId, Long couponId) {
+        int updated = jpaRepository.markUsed(userId, couponId,
+                UserCoupon.CouponStatus.USED, UserCoupon.CouponStatus.AVAILABLE, LocalDateTime.now());
+        if (updated == 0) {
+            return false;
+        }
+        // 벌크 UPDATE는 영속성 컨텍스트를 거치지 않으므로, 이미 읽어 둔 보유 쿠폰을 DB 값으로 맞춘다
+        jpaRepository.findByUserIdAndCouponId(userId, couponId).ifPresent(entityManager::refresh);
+        return true;
+    }
 
     @Override
     @Transactional(readOnly = true)

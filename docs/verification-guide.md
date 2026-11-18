@@ -155,8 +155,8 @@ curl -s "$B/api/v1/users/$U/balance/history" | jq
 - 이력에 `CHARGE`가 남고 `balanceAfter`가 충전 후 잔액과 일치
 - 앱 로그에 락 획득/해제가 찍힘:
   ```
-  분산락 획득 성공: ecommerce:balance:charge:901
-  분산락 해제 성공: ecommerce:balance:charge:901
+  분산락 획득 성공: [ecommerce:user:901]
+  분산락 해제 성공: [ecommerce:user:901]
   ```
 
 **실패 케이스**
@@ -311,7 +311,7 @@ curl -s -X POST "$B/api/coupons/async/issue" \
 
 | 용도 | 키 형식 | 자료구조 | 만든 주체 |
 |---|---|---|---|
-| **분산락** | `ecommerce:coupon:issue:{couponId}`<br>`ecommerce:balance:charge:{userId}`<br>`ecommerce:product:{productId}` (주문, 상품마다) | Hash (Redisson 내부) | Redisson |
+| **분산락** | `ecommerce:coupon:issue:{couponId}`<br>`ecommerce:user:{userId}` (충전·주문)<br>`ecommerce:product:{productId}` (주문, 상품마다) | Hash (Redisson 내부) | Redisson |
 | **캐시** | `products::{id}`, `popular-products::top10` | String (JSON) | Spring Cache |
 | **쿠폰 재고/중복** | `coupon:stock:{couponId}`<br>`coupon:issued:{couponId}`<br>`coupon:request:{requestId}` | String / Set / String | `RedisCouponService` |
 | **랭킹** | `ranking:product:daily:{yyyy-MM-dd}`<br>`ranking:product:3days:...` | Sorted Set | `ProductRankingService` |
@@ -702,6 +702,36 @@ docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication home
 ```
 
 수정 전에는 40개를 팔고 재고가 22개만 줄었습니다. 앱 로그에서 `[8,9]` 주문이 `[ecommerce:product:8, ecommerce:product:9]` 두 락을 함께 잡는 것을 볼 수 있습니다.
+
+### 6-4. 같은 사용자의 동시 주문 (잔액·쿠폰) / 동기·비동기 쿠폰 수량
+
+상품이 서로 다르면 상품 락은 겹치지 않습니다. 이때 같은 사용자의 **잔액**과 **보유 쿠폰**을 지키는 것은 사용자 락(`ecommerce:user:{userId}`)과 원자적 UPDATE입니다.
+
+```bash
+U=8801
+curl -s -o /dev/null -X POST "$B/api/v1/users/$U/balance/charge" -H 'Content-Type: application/json' -d '{"amount":1000000}'
+B0=$(curl -s "$B/api/v1/users/$U/balance" | jq -r .data.balance)
+
+# 서로 다른 상품 5개를 동시에 주문
+printf "2\n3\n5\n7\n9\n" | xargs -P 5 -I{} curl -s -o /dev/null -X POST "$B/api/v1/orders" \
+  -H 'Content-Type: application/json' -d "{\"userId\":$U,\"items\":[{\"productId\":{},\"quantity\":1}]}"
+
+# 잔액 감소 = 결제 이력 합계여야 함
+echo "잔액 감소: $(echo "$B0 - $(curl -s "$B/api/v1/users/$U/balance" | jq -r .data.balance)" | bc)"
+docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication homeplus -N \
+  -e "SELECT SUM(amount) FROM balance_histories WHERE user_id=$U AND transaction_type='PAYMENT';"
+```
+
+수정 전에는 425,000원을 결제하고 잔액이 120,000원만 줄었습니다. 같은 방식으로 쿠폰 한 장(`"couponId":4`)을 동시 주문 여러 건에 넣으면, 할인은 **한 건에만** 적용되고 나머지는 거절되어야 합니다.
+
+**쿠폰 수량**은 동기·비동기 어느 경로로 발급해도 `issued_quantity`가 실제 발급 행 수와 같아야 합니다.
+
+```bash
+docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication homeplus -e \
+  "SELECT id, total_quantity, issued_quantity, (SELECT COUNT(*) FROM user_coupons uc WHERE uc.coupon_id=c.id) AS rows_ FROM coupons c;"
+```
+
+수정 전에는 비동기 발급분이 `issued_quantity`에 반영되지 않아(쿠폰 2: 20장 발급, 수량 0) 동기 발급과 Redis 재고 적재가 잔여 수량을 실제보다 많게 봤습니다. 또 `initialize-stock`은 이제 **재고 키가 없을 때만** 적재하므로, 다시 호출해도 운영 중인 재고가 늘어나지 않습니다.
 
 ---
 

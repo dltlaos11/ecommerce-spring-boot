@@ -41,14 +41,14 @@ public class RedisMonitoringController {
 
             락 키 형식: `ecommerce:{도메인}:{액션}:{식별자}`
             - `ecommerce:coupon:issue:{couponId}`
-            - `ecommerce:balance:charge:{userId}`
+            - `ecommerce:user:{userId}` (충전·주문이 함께 잡음)
             - `ecommerce:product:{productId}` (주문 시 상품마다 하나씩)
 
             락은 수십~수백 ms만 유지되므로 평상시에는 비어 있는 것이 정상입니다.
             동시 요청을 발생시킨 상태에서 호출해야 관찰됩니다.
             """)
     public Map<String, Object> getActiveLocks() {
-        // Redisson 락 키는 ecommerce:coupon:issue:*, ecommerce:balance:charge:* 등의 형식이다.
+        // Redisson 락 키는 ecommerce:coupon:issue:*, ecommerce:user:*, ecommerce:product:* 형식이다 (LockKeys).
         // 과거 "ecommerce:lock:*"로 스캔해 실제 락이 하나도 잡히지 않았다.
         Set<String> lockKeys = cacheRedisTemplate.keys("ecommerce:*");
         

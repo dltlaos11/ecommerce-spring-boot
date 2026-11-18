@@ -87,9 +87,14 @@ public class CouponService {
                                 throw new CouponAlreadyIssuedException(ErrorCode.COUPON_ALREADY_ISSUED);
                         }
 
-                        // 검증 완료 후 수량 증가
-                        coupon.issueWithoutValidation();
-                        Coupon savedCoupon = couponRepository.save(coupon);
+                        // 발급 수량 원자적 증가 (총량 미만일 때만). 비동기 발급(컨슈머)도 같은 쿼리를 쓴다.
+                        // 위의 isExhausted 확인은 빠른 거절용이고, 최종 판정은 이 UPDATE의 결과다.
+                        if (!couponRepository.increaseIssuedQuantity(couponId)) {
+                                log.warn("쿠폰 소진(원자적 판정): couponId = {}", couponId);
+                                throw new kr.hhplus.be.server.coupon.exception.CouponExhaustedException(
+                                                ErrorCode.COUPON_EXHAUSTED);
+                        }
+                        Coupon savedCoupon = coupon;
 
                         UserCoupon userCoupon = new UserCoupon(userId, couponId);
                         UserCoupon savedUserCoupon = userCouponRepository.save(userCoupon);
@@ -225,7 +230,10 @@ public class CouponService {
         }
 
         /**
-         * 쿠폰 사용 처리 - 트랜잭션을 인프라 레이어로 이동
+         * 쿠폰 사용 처리 - 원자적 UPDATE ("사용 가능 상태일 때만 사용 완료로 바꿔라")
+         *
+         * 과거에는 상태를 읽고 → use() → 저장해서, 같은 사용자의 동시 주문이 모두 "사용 가능"을 보고
+         * 쿠폰 한 장을 여러 주문에 할인으로 썼다. 주문의 사용자 분산락이 1차로 막고, 이 UPDATE가 안전망이 된다.
          */
         public BigDecimal useCoupon(Long userId, Long couponId, BigDecimal orderAmount) {
                 UserCoupon userCoupon = userCouponRepository.findByUserIdAndCouponId(userId, couponId)
@@ -236,8 +244,14 @@ public class CouponService {
 
                 BigDecimal discountAmount = coupon.calculateDiscountAmount(orderAmount);
 
-                userCoupon.use();
-                userCouponRepository.save(userCoupon);
+                if (!userCouponRepository.markUsed(userId, couponId)) {
+                        if (userCoupon.getStatus() == UserCoupon.CouponStatus.EXPIRED) {
+                                throw new kr.hhplus.be.server.coupon.exception.CouponExpiredException(
+                                                ErrorCode.COUPON_EXPIRED);
+                        }
+                        throw new kr.hhplus.be.server.coupon.exception.CouponAlreadyUsedException(
+                                        ErrorCode.COUPON_ALREADY_USED);
+                }
 
                 return discountAmount;
         }

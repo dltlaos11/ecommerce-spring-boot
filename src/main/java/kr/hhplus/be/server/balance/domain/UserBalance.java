@@ -57,7 +57,7 @@ public class UserBalance {
     // 잔액 관련 상수
     private static final BigDecimal MIN_CHARGE_AMOUNT = new BigDecimal("1000");
     private static final BigDecimal MAX_CHARGE_AMOUNT = new BigDecimal("1000000");
-    private static final BigDecimal MAX_BALANCE_LIMIT = new BigDecimal("10000000");
+    public static final BigDecimal MAX_BALANCE_LIMIT = new BigDecimal("10000000");
 
     // ======================== 생성자 ========================
 
@@ -200,7 +200,11 @@ public class UserBalance {
 
     // ======================== 비즈니스 로직 헬퍼 ========================
 
-    private void validateChargeAmount(BigDecimal amount) {
+    /**
+     * 충전 금액 규칙 검증 (최소·최대 1회 충전 금액).
+     * 잔액을 원자적 UPDATE로 바꾸는 경로에서도 같은 규칙을 쓰도록 공개한다.
+     */
+    public static void validateChargeAmount(BigDecimal amount) {
         if (amount == null) {
             throw new InvalidChargeAmountException(ErrorCode.INVALID_CHARGE_AMOUNT);
         }

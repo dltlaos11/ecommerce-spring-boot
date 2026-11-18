@@ -71,6 +71,13 @@ public interface UserCouponRepository {
     UserCoupon save(UserCoupon userCoupon);
 
     /**
+     * 보유 쿠폰을 원자적으로 사용 처리한다. 사용 가능 상태일 때만 바꾼다.
+     *
+     * @return 사용 처리했으면 true, 이미 사용·만료됐거나 보유하지 않은 쿠폰이면 false
+     */
+    boolean markUsed(Long userId, Long couponId);
+
+    /**
      * 사용자 쿠폰 삭제
      * 
      * @param userCoupon 삭제할 사용자 쿠폰

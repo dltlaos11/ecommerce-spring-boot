@@ -96,6 +96,9 @@ public class CouponIssueController {
 
             비동기 발급은 이 Redis 키를 기준으로 선착순을 판정하므로,
             **비동기 발급 전에 반드시 한 번 호출해야 합니다.**
+
+            이미 재고 키가 있으면 **덮어쓰지 않고 그대로 둡니다.** 처리 중인 발급 요청이 있으면
+            DB 잔여 수량이 실제보다 많아서, 덮어쓰면 재고가 늘어나 초과 발급이 생기기 때문입니다.
             """)
     public CommonResponse<String> initializeCouponStock(
             @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId) {
@@ -103,11 +106,13 @@ public class CouponIssueController {
         log.info("🔄 쿠폰 재고 초기화 요청: couponId={}", couponId);
         
         try {
-            redisCouponService.initializeCouponStock(couponId);
-            
-            log.info("✅ 쿠폰 재고 초기화 완료: couponId={}", couponId);
-            
-            return CommonResponse.success("쿠폰 재고가 성공적으로 초기화되었습니다.");
+            boolean loaded = redisCouponService.initializeCouponStock(couponId);
+
+            log.info("✅ 쿠폰 재고 초기화 요청 처리: couponId={}, loaded={}", couponId, loaded);
+
+            return CommonResponse.success(loaded
+                    ? "쿠폰 재고가 성공적으로 초기화되었습니다."
+                    : "이미 적재된 재고가 있어 유지했습니다. (운영 중인 재고는 덮어쓰지 않습니다)");
             
         } catch (Exception e) {
             log.error("❌ 쿠폰 재고 초기화 실패: couponId={}, error={}", couponId, e.getMessage());

@@ -166,6 +166,9 @@ check "Consumer 처리 후 COMPLETED" "$ST" "COMPLETED"
 check "issuedCouponId 채워짐" "$(get /api/coupons/async/status/$RID | jq -r '.data.issuedCouponId != null')" "true"
 check "DB user_coupons 영속화" "$(sql "SELECT COUNT(*) FROM user_coupons WHERE user_id=$U AND coupon_id=1")" "1"
 RS1=$(rcli get coupon:stock:1)
+RS_BEFORE_REINIT=$(rcli get coupon:stock:1)
+post /api/coupons/async/1/initialize-stock >/dev/null
+check "재고 재적재가 운영 중인 Redis 재고를 덮어쓰지 않음 (SET NX)" "$(rcli get coupon:stock:1)" "$RS_BEFORE_REINIT"
 check "같은 사용자 재요청 차단" "$(errcode /api/coupons/async/issue "$J")" "COUPON_ALREADY_ISSUED"
 check "거절된 요청이 재고를 바꾸지 않음" "$(rcli get coupon:stock:1)" "$RS1"
 check "거절된 요청이 기존 발급 기록을 지우지 않음" "$(rcli sismember coupon:issued:1 $U)" "1"
@@ -198,6 +201,10 @@ seq $((BASE+2100)) $((BASE+2119)) | xargs -P 20 -I{} curl -s -o /dev/null \
   -X POST "$B/api/coupons/async/issue" -H 'Content-Type: application/json' -d '{"userId":{},"couponId":2}'
 check "소진 후 추가 20건 → 재고 그대로 0, 발급 Set 그대로" "$(rcli get coupon:stock:2)/$(( $(rcli scard coupon:issued:2) - I0 ))" "0/10"
 check "coupon-issue 컨슈머 LAG 0" "$(lag coupon-issue-consumer-group coupon-issue)" "0"
+# 과거: 컨슈머가 issued_quantity를 올리지 않아 비동기 발급분이 수량에 반영되지 않았다 (쿠폰 2: 20장 발급, 수량 0)
+check "모든 쿠폰: issued_quantity = 실제 발급 행 수 (동기·비동기 공통 기준)" \
+  "$(sql "SELECT COUNT(*) FROM coupons c WHERE c.issued_quantity <> (SELECT COUNT(*) FROM user_coupons uc WHERE uc.coupon_id = c.id)")" "0"
+check "모든 쿠폰: 발급 수량이 총량 이하" "$(sql "SELECT COUNT(*) FROM coupons WHERE issued_quantity > total_quantity")" "0"
 
 # -----------------------------------------------------------------------------
 section "8. 동시성 — 주문 재고 (상품 단위 분산락)"
@@ -239,13 +246,38 @@ check "상품 9: 재고 감소 = 판매 수량 (차감 분실 0)" "$(( S9 - $(st
 check "상품 8: 재고 감소 = 판매 수량" "$(( S8 - $(stock 8) ))" "$SOLD8"
 
 # -----------------------------------------------------------------------------
+section "8-3. 동시성 — 같은 사용자가 서로 다른 상품을 동시에 주문 (잔액·쿠폰)"
+# 상품이 달라 상품 락은 겹치지 않는다. 같은 사용자의 잔액·쿠폰이라는 자원만 공유한다.
+# 과거: 사용자 락이 없어 5건 425,000원 결제에 잔액 120,000원만 차감, 쿠폰 1장이 2건에 할인 적용
+U=$((BASE+6001))
+post /api/v1/users/$U/balance/charge '{"amount":1000000}' >/dev/null
+B0=$(balance $U)
+PAID_LIST=$(printf "2\n3\n5\n7\n9\n" | xargs -P 5 -I{} sh -c 'curl -s -X POST '"$B"'/api/v1/orders -H "Content-Type: application/json" \
+  -d "{\"userId\":'"$U"',\"items\":[{\"productId\":{},\"quantity\":1}]}" | jq -r "select(.success) | .data.finalAmount"')
+PAID=$(echo "$PAID_LIST" | awk 'NF{s+=$1} END{printf "%d", s}')
+ORDERS_OK=$(( ORDERS_OK + $(echo "$PAID_LIST" | grep -c .) ))
+check "잔액 감소 = 성공 주문 결제액 합계 (결제 ${PAID}원)" "$(( B0 - $(balance $U) ))" "$PAID"
+check "결제 이력 합계 = 결제액 합계" \
+  "$(sql "SELECT COALESCE(SUM(amount),0) FROM balance_histories WHERE user_id=$U AND transaction_type='PAYMENT'" | num)" "$PAID"
+
+U=$((BASE+6002))
+post /api/v1/users/$U/balance/charge '{"amount":1000000}' >/dev/null
+J="{\"userId\":$U}"; post /api/v1/coupons/4/issue "$J" >/dev/null
+DISCOUNT_LIST=$(printf "2\n3\n5\n" | xargs -P 3 -I{} sh -c 'curl -s -X POST '"$B"'/api/v1/orders -H "Content-Type: application/json" \
+  -d "{\"userId\":'"$U"',\"items\":[{\"productId\":{},\"quantity\":1}],\"couponId\":4}" | jq -r "select(.success) | .data.discountAmount"')
+DISCOUNTED=$(echo "$DISCOUNT_LIST" | awk 'NF && $1+0 > 0' | wc -l | tr -d ' ')
+ORDERS_OK=$(( ORDERS_OK + $(echo "$DISCOUNT_LIST" | grep -c .) ))
+check "쿠폰 1장으로 동시 주문 3건 → 할인 적용 1건" "$DISCOUNTED" "1"
+check "쿠폰 상태 USED" "$(sql "SELECT status FROM user_coupons WHERE user_id=$U AND coupon_id=4")" "USED"
+
+# -----------------------------------------------------------------------------
 section "9. 동시성 — 같은 사용자 동시 충전 (Lost Update 방지)"
 U=$((BASE+4001))
 OK_CNT=$(seq 1 10 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\n' \
   -X POST "$B/api/v1/users/$U/balance/charge" -H 'Content-Type: application/json' -d '{"amount":10000}' | grep -c '^201$')
 check "최종 잔액 = 성공 건수 × 10,000 (성공 ${OK_CNT}건, 나머지는 락 fail-fast)" "$(balance $U)" "$(( OK_CNT * 10000 ))"
 check "이력 건수 = 성공 건수" "$(sql "SELECT COUNT(*) FROM balance_histories WHERE user_id=$U")" "$OK_CNT"
-check "남은 분산락 없음" "$(rcli --scan --pattern 'ecommerce:balance:charge:*' | wc -l | tr -d ' ')" "0"
+check "남은 분산락 없음" "$(rcli --scan --pattern 'ecommerce:user:*' | wc -l | tr -d ' ')" "0"
 
 # -----------------------------------------------------------------------------
 section "10. 조회 / 모니터링 API"

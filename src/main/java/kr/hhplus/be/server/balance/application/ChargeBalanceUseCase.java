@@ -22,7 +22,7 @@ public class ChargeBalanceUseCase {
 
     private final BalanceService balanceService;
 
-    @DistributedLock(waitTime = 3000, leaseTime = 5000)
+    @DistributedLock(waitTime = 3000)
     public ChargeBalanceResponse execute(ChargeBalanceCommand command) {
         return balanceService.chargeBalance(command.userId(), command.amount());
     }

@@ -1,5 +1,6 @@
 package kr.hhplus.be.server.coupon.application;
 
+import kr.hhplus.be.server.common.lock.LockKeys;
 import kr.hhplus.be.server.common.lock.Lockable;
 
 /**
@@ -13,6 +14,6 @@ public record IssueCouponCommand(Long couponId, Long userId) implements Lockable
     @Override
     public String getLockKey() {
         // 쿠폰 발급은 쿠폰별 전체 발급 수량을 제어해야 하므로 쿠폰 ID 기준
-        return "ecommerce:coupon:issue:" + couponId;
+        return LockKeys.couponIssue(couponId);
     }
 }

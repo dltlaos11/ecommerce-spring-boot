@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import kr.hhplus.be.server.balance.application.ChargeBalanceUseCase;
@@ -181,6 +182,10 @@ class ApplicationVerificationTest {
 
     @Test
     @DisplayName("트랜잭션 동작 검증")
+    // 분산락을 거치는 UseCase는 트랜잭션 바깥에서 불러야 한다 (락 → 트랜잭션 순서).
+    // 클래스의 @Transactional(테스트 롤백용) 안에서 부르면 락이 커밋보다 먼저 풀리는 잘못된 순서가 되고,
+    // 락 Aspect의 순서 안전장치가 이를 거부한다. 이 테스트만 테스트 트랜잭션 밖에서 실행한다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     void 트랜잭션_동작검증() {
         // Given
         Long userId = System.currentTimeMillis() % 100000 + 777L; // 고유한 ID 생성
@@ -199,7 +204,7 @@ class ApplicationVerificationTest {
         assertThat(savedBalance).isPresent();
         assertThat(savedBalance.get().getBalance()).isEqualByComparingTo(new BigDecimal("25000"));
 
-        // @Transactional로 자동 롤백됨
+        // 테스트 트랜잭션 밖에서 실행되므로 롤백되지 않는다. 고유한 사용자 ID라 다른 테스트에 영향 없음
     }
 
     @Test

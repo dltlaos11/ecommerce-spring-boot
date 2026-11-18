@@ -1,6 +1,7 @@
 package kr.hhplus.be.server.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -17,7 +18,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import kr.hhplus.be.server.balance.application.ChargeBalanceCommand;
 import kr.hhplus.be.server.balance.application.ChargeBalanceUseCase;
 import kr.hhplus.be.server.balance.domain.UserBalance;
 import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
@@ -64,6 +67,9 @@ class DistributedLockIntegrationTest {
 
     @Autowired
     private CouponRepository couponRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private Product testProduct;
     private UserBalance testUserBalance;
@@ -201,6 +207,42 @@ class DistributedLockIntegrationTest {
     }
 
     @Test
+    @DisplayName("순서 안전장치: 이미 열린 트랜잭션 안에서 락을 잡으려 하면 거부한다")
+    void 트랜잭션_안에서_락을_잡으면_거부한다() {
+        // Given: 호출하는 쪽이 먼저 트랜잭션을 연 상황 (트랜잭션 → 락 순서)
+        // 이대로 실행되면 락이 커밋보다 먼저 풀려, 다른 요청이 커밋 전 값을 읽는다
+        long userId = 9501L;
+        testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(10_000));
+
+        // When & Then
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status ->
+                chargeBalanceUseCase.execute(new ChargeBalanceCommand(userId, BigDecimal.valueOf(5_000)))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("락은 트랜잭션보다 먼저");
+
+        // 충전은 실행되지 않음
+        assertThat(userBalanceRepository.findByUserId(userId).orElseThrow().getBalance())
+                .isEqualByComparingTo(BigDecimal.valueOf(10_000));
+    }
+
+    @Test
+    @DisplayName("순서 안전장치: 같은 메서드에 락과 트랜잭션이 함께 있으면 @Order로 락이 먼저라 정상 동작한다")
+    void 같은_메서드의_락과_트랜잭션은_정상_동작한다() {
+        // Given: 주문 UseCase는 @DistributedLock과 @Transactional이 같은 메서드에 붙어 있다.
+        // 락 Aspect가 HIGHEST_PRECEDENCE로 바깥에 있으므로, 안전장치가 확인하는 시점엔 트랜잭션이 아직 없다
+        long userId = 9502L;
+        testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(100_000));
+        Product product = testDataHelper.createTestProduct("순서 확인 상품", BigDecimal.valueOf(10_000), 10);
+
+        // When
+        var response = createOrderUseCase.execute(new kr.hhplus.be.server.order.application.CreateOrderCommand(
+                new CreateOrderRequest(userId, List.of(new OrderItemRequest(product.getId(), 1)), null)));
+
+        // Then
+        assertThat(response.status()).isEqualTo("COMPLETED");
+    }
+
+    @Test
     @DisplayName("동시 쿠폰 발급 시 분산락으로 중복 발급 방지")
     void 동시_쿠폰_발급시_분산락으로_중복_발급_방지() throws InterruptedException {
         // Given
@@ -252,6 +294,12 @@ class DistributedLockIntegrationTest {
         CountDownLatch countDownLatch = new CountDownLatch(threadCount);
         AtomicInteger successCount = new AtomicInteger();
 
+        // 시작 잔액을 고정값으로 가정하지 않고 실제로 읽는다.
+        // setUp이 테스트마다 사용자 1에게 충전을 더하고 이 클래스는 DB를 비우지 않으므로,
+        // 실행 순서에 따라 시작 잔액이 달라진다 (테스트를 추가하자 순서가 바뀌어 실패했다)
+        BigDecimal initialBalance = userBalanceRepository.findByUserId(testUserBalance.getUserId())
+                .orElseThrow().getBalance();
+
         // When
         for (int i = 0; i < threadCount; i++) {
             executorService.submit(() -> {
@@ -274,7 +322,7 @@ class DistributedLockIntegrationTest {
         UserBalance updatedBalance = userBalanceRepository.findByUserId(testUserBalance.getUserId()).orElseThrow();
 
         // 초기 잔액 + (성공한 충전 횟수 * 충전 금액)
-        BigDecimal expectedBalance = BigDecimal.valueOf(1000000)
+        BigDecimal expectedBalance = initialBalance
                 .add(chargeAmount.multiply(BigDecimal.valueOf(successCount.get())));
 
         assertThat(updatedBalance.getBalance()).isEqualByComparingTo(expectedBalance);

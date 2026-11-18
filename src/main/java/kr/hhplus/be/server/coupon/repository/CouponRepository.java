@@ -40,6 +40,13 @@ public interface CouponRepository {
     Coupon save(Coupon coupon);
 
     /**
+     * 발급 수량을 원자적으로 1 늘린다. 총량 미만일 때만 늘린다.
+     *
+     * @return 늘렸으면 true, 소진됐거나 없는 쿠폰이면 false
+     */
+    boolean increaseIssuedQuantity(Long couponId);
+
+    /**
      * 쿠폰 삭제
      */
     void delete(Coupon coupon);

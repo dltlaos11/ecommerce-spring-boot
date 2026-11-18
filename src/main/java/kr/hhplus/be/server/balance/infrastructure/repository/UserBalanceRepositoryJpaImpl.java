@@ -1,11 +1,15 @@
 package kr.hhplus.be.server.balance.infrastructure.repository;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import kr.hhplus.be.server.balance.domain.UserBalance; //  통합된 Entity+Domain
 import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +30,37 @@ import lombok.extern.slf4j.Slf4j;
 public class UserBalanceRepositoryJpaImpl implements UserBalanceRepository {
 
     private final UserBalanceJpaRepository jpaRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Override
+    @Transactional
+    public Optional<UserBalance> decreaseBalance(Long userId, BigDecimal amount) {
+        if (jpaRepository.decreaseBalance(userId, amount, LocalDateTime.now()) == 0) {
+            return Optional.empty();
+        }
+        return reloaded(userId);
+    }
+
+    @Override
+    @Transactional
+    public Optional<UserBalance> increaseBalance(Long userId, BigDecimal amount, BigDecimal maxBalance) {
+        if (jpaRepository.increaseBalance(userId, amount, maxBalance, LocalDateTime.now()) == 0) {
+            return Optional.empty();
+        }
+        return reloaded(userId);
+    }
+
+    /**
+     * 벌크 UPDATE는 영속성 컨텍스트를 거치지 않으므로, 같은 트랜잭션에서 이미 읽어 둔 엔티티는
+     * 바뀌기 전 잔액을 들고 있다. DB 값으로 다시 맞춰서 반환한다.
+     */
+    private Optional<UserBalance> reloaded(Long userId) {
+        Optional<UserBalance> userBalance = jpaRepository.findByUserId(userId);
+        userBalance.ifPresent(entityManager::refresh);
+        return userBalance;
+    }
 
     @Override
     @Transactional(readOnly = true)

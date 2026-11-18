@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
 import kr.hhplus.be.server.coupon.event.CouponIssueEvent;
+import kr.hhplus.be.server.coupon.repository.CouponRepository;
 import kr.hhplus.be.server.coupon.repository.UserCouponRepository;
 import kr.hhplus.be.server.coupon.service.RedisCouponService;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 public class CouponIssueConsumer {
 
     private final UserCouponRepository userCouponRepository;
+    private final CouponRepository couponRepository;
 
     /**
      * 요청 상태(coupon:request:*) 전이용.
@@ -68,7 +70,19 @@ public class CouponIssueConsumer {
                 return; // 자동 커밋으로 처리됨
             }
 
-            // 2단계: DB에 쿠폰 발급 정보 영속화
+            // 2단계: 발급 수량 원자적 증가 (총량 미만일 때만)
+            // 과거에는 이 단계가 없어 비동기 발급분이 issued_quantity에 반영되지 않았고,
+            // 동기 발급 API와 Redis 재고 적재가 실제보다 많은 잔여 수량을 보고 총량을 넘겨 발급했다.
+            if (!couponRepository.increaseIssuedQuantity(event.couponId())) {
+                // Redis 판정은 통과했지만 DB 기준으로 소진됨 (Redis 재고가 실제보다 많았던 경우).
+                // 재시도해도 결과가 같으므로 예외를 던지지 않고 실패로 확정한다.
+                log.warn("⛔ DB 기준 쿠폰 소진으로 발급 실패: couponId={}, userId={}, eventId={}",
+                        event.couponId(), event.userId(), event.eventId());
+                markFailedQuietly(event, "선착순 쿠폰이 모두 소진되었습니다.");
+                return;
+            }
+
+            // 3단계: DB에 쿠폰 발급 정보 영속화
             UserCoupon userCoupon = new UserCoupon(event.userId(), event.couponId());
             UserCoupon savedUserCoupon = userCouponRepository.save(userCoupon);
 
@@ -76,10 +90,10 @@ public class CouponIssueConsumer {
                     "userCouponId={}, couponId={}, userId={}, eventId={}",
                     savedUserCoupon.getId(), event.couponId(), event.userId(), event.eventId());
 
-            // 3단계: 요청 상태를 COMPLETED로 전이 (폴링 API가 완료를 볼 수 있게)
+            // 4단계: 요청 상태를 COMPLETED로 전이 (폴링 API가 완료를 볼 수 있게)
             markCompletedQuietly(event, savedUserCoupon.getId());
 
-            // 4단계: 처리 완료 로그 (모니터링용)
+            // 5단계: 처리 완료 로그 (모니터링용)
             logProcessingMetrics(event, partition, offset);
 
             // 성공 시 자동 커밋으로 처리 (Spring Boot 기본 방식)
@@ -122,6 +136,17 @@ public class CouponIssueConsumer {
      * (DB 발급은 이미 확정된 사실이고, 여기서 예외를 던지면 Kafka 재시도로
      *  이미 발급된 건이 계속 재처리된다)
      */
+    private void markFailedQuietly(CouponIssueEvent event, String reason) {
+        if (event.requestId() == null) {
+            return;
+        }
+        try {
+            redisCouponService.markRequestFailed(event.requestId(), reason);
+        } catch (Exception e) {
+            log.warn("실패 상태 기록 실패: requestId={}", event.requestId(), e);
+        }
+    }
+
     private void markCompletedQuietly(CouponIssueEvent event, Long issuedCouponId) {
         if (event.requestId() == null) {
             return; // 상태 추적 대상이 아닌 이벤트

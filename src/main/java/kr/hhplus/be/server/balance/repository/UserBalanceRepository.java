@@ -62,6 +62,20 @@ public interface UserBalanceRepository {
      */
     void delete(UserBalance userBalance);
 
+    /**
+     * 잔액을 원자적으로 차감한다. 잔액이 충분할 때만 줄인다.
+     *
+     * @return 차감 후 잔액. 잔액이 부족하거나 잔액 정보가 없으면 empty
+     */
+    Optional<UserBalance> decreaseBalance(Long userId, java.math.BigDecimal amount);
+
+    /**
+     * 잔액을 원자적으로 증가시킨다. 증가 후 잔액이 한도 이하일 때만 늘린다.
+     *
+     * @return 증가 후 잔액. 한도를 넘거나 잔액 정보가 없으면 empty
+     */
+    Optional<UserBalance> increaseBalance(Long userId, java.math.BigDecimal amount, java.math.BigDecimal maxBalance);
+
     // saveWithHistory / deductBalanceWithTransaction 제거
     // - 여러 쓰기를 묶는 트랜잭션 경계는 Service 레이어에서 관리
     // - 저장소는 단일 작업 단위의 CRUD만 책임진다

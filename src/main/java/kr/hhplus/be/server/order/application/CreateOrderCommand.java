@@ -1,7 +1,9 @@
 package kr.hhplus.be.server.order.application;
 
+import java.util.ArrayList;
 import java.util.List;
 
+import kr.hhplus.be.server.common.lock.LockKeys;
 import kr.hhplus.be.server.common.lock.Lockable;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
 import kr.hhplus.be.server.order.dto.OrderItemRequest;
@@ -11,32 +13,33 @@ import kr.hhplus.be.server.order.dto.OrderItemRequest;
  *
  * 락 키를 커맨드(메서드 인자)가 직접 제공하는 무상태 방식
  *
- * 키 기준이 사용자가 아니라 "주문 대상 상품"인 이유:
- * 주문은 여러 사용자가 같은 상품 재고를 놓고 경쟁하므로, 사용자별로 락을 걸면
- * 재고에 대한 동시 접근을 전혀 막지 못한다.
+ * 주문은 두 종류의 공유 자원을 바꾸므로 두 종류의 키를 모두 잡는다.
+ * 1. 상품 재고 → 상품마다 키 하나씩
+ *    과거에는 상품 목록 전체를 키 하나로 만들어(products:9 / products:8,9), 상품이 겹쳐도
+ *    목록이 다르면 서로 막지 못했다 (실측: 판매 40개 중 18개 재고 차감 분실).
+ * 2. 사용자 잔액·보유 쿠폰 → 사용자 키
+ *    과거에는 사용자 키를 잡지 않아, 같은 사용자의 동시 주문이 잔액을 덮어쓰고
+ *    쿠폰 한 장을 여러 주문에 썼다 (실측: 425,000원 결제에 잔액 120,000원 차감, 쿠폰 1장 2회 할인).
+ *    충전(ChargeBalanceCommand)과 같은 키라서 충전과 주문 결제도 서로 막는다.
  *
- * 상품마다 키를 하나씩 내는 이유:
- * 과거에는 상품 목록 전체를 키 하나로 만들었다(products:9 / products:8,9).
- * 그러면 상품 9를 함께 사는 두 주문이라도 목록이 다르면 다른 락이 되어 서로 막지 못했고,
- * 실측에서 판매 40개 중 18개의 재고 차감이 사라졌다.
- * 상품별 키를 모두 잡으면 상품이 하나라도 겹치는 주문끼리는 반드시 직렬화되고,
- * 겹치지 않는 주문끼리는 병렬로 처리된다.
+ * Aspect가 키를 정렬해 항상 같은 순서로 획득하므로 데드락이 생기지 않는다.
  */
 public record CreateOrderCommand(CreateOrderRequest request) implements Lockable {
 
-    private static final String PRODUCT_LOCK_PREFIX = "ecommerce:product:";
-
     @Override
     public List<String> getLockKeys() {
-        return request.items().stream()
+        List<String> keys = new ArrayList<>();
+        request.items().stream()
                 .map(OrderItemRequest::productId)
                 .distinct()
-                .map(productId -> PRODUCT_LOCK_PREFIX + productId)
-                .toList();
+                .map(LockKeys::product)
+                .forEach(keys::add);
+        keys.add(LockKeys.user(request.userId()));
+        return keys;
     }
 
     /**
-     * 로그·예외 메시지용 표현. 실제 락은 {@link #getLockKeys()}로 상품마다 잡는다.
+     * 로그·예외 메시지용 표현. 실제 락은 {@link #getLockKeys()}로 자원마다 잡는다.
      */
     @Override
     public String getLockKey() {

@@ -50,7 +50,7 @@ public class BalanceController {
       사용자의 잔액을 충전합니다.
 
       **제약**: 1회 충전 최소 1,000원 / 최대 1,000,000원, 보유 한도 10,000,000원
-      **동시성**: `ecommerce:balance:charge:{userId}` 분산락으로 사용자별 직렬화
+      **동시성**: `ecommerce:user:{userId}` 분산락(주문 결제와 같은 키)으로 같은 사용자의 충전·결제를 직렬화하고, 잔액은 `UPDATE ... WHERE balance + 금액 <= 한도` 원자적 쿼리로 증가
       **원자성**: 잔액 갱신과 충전 이력 저장이 하나의 트랜잭션
       """)
   public CommonResponse<ChargeBalanceResponse> chargeBalance(

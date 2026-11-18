@@ -25,7 +25,7 @@ public class IssueCouponUseCase {
     /**
      * 쿠폰 발급 유스케이스 실행
      */
-    @DistributedLock(waitTime = 3000, leaseTime = 5000)
+    @DistributedLock(waitTime = 3000)
     public IssuedCouponResponse execute(IssueCouponCommand command) {
         log.info("쿠폰 발급 유스케이스 실행: couponId = {}, userId = {}",
                 command.couponId(), command.userId());
