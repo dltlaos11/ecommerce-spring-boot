@@ -287,8 +287,9 @@ for p in /api/ranking/products/daily /api/ranking/products/weekly /api/ranking/p
          /api/v1/users/$U/balance/history; do
   check "GET $p" "$(code GET "$p")" "200"
 done
-check "랭킹 1위에 상품 2 또는 1 포함" \
-  "$(get '/api/ranking/products/daily?limit=3' | jq '[.data[].productId] | (index(1) != null or index(2) != null)')" "true"
+# 누적 상태(다른 실행에서 많이 팔린 상품)에 따라 상위권이 바뀌므로 순위가 아니라 "포함 여부"로 본다
+check "랭킹 API에 이번 실행에서 판매한 상품 2가 포함됨" \
+  "$(get '/api/ranking/products/daily?limit=100' | jq '[.data[].productId] | index(2) != null')" "true"
 check "data-platform 컨슈머 order-completed LAG 0" "$(lag data-platform-consumer-group order-completed)" "0"
 
 # -----------------------------------------------------------------------------

@@ -12,6 +12,8 @@ public enum ErrorCode {
     NOT_FOUND("NOT_FOUND", "요청한 리소스를 찾을 수 없습니다."),
     INTERNAL_ERROR("INTERNAL_ERROR", "서버 내부 오류가 발생했습니다."),
     CONFLICT("CONFLICT", "요청 처리 중 충돌이 발생했습니다."),
+    // 의존 시스템(Kafka 등) 장애로 지금은 처리할 수 없음 → 503. 클라이언트는 잠시 후 재시도해도 된다
+    EVENT_PUBLISH_FAILED("EVENT_PUBLISH_FAILED", "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해주세요."),
 
     // 사용자 관련
     USER_NOT_FOUND("USER_NOT_FOUND", "사용자를 찾을 수 없습니다."),

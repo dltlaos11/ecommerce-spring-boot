@@ -55,6 +55,12 @@ spring:
         enable.idempotence: true # 중복 메시지 방지
         retries: 3 # 재시도 횟수
         acks: all # 모든 복제본 확인 후 응답
+        # Kafka 장애 시 빨리 실패하기 (기본 max.block.ms 60초 동안 요청 스레드가 묶여 장애가 번졌다)
+        # - max.block.ms: send()가 토픽 정보를 가져오며 기다리는 상한 (send().get(5초)보다 먼저 적용됨)
+        # - delivery.timeout.ms: 재시도를 포함한 전송 전체 상한 (request.timeout.ms + linger.ms 이상이어야 함)
+        max.block.ms: 3000
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 5000
     consumer:
       group-id: ecommerce-consumer-group
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
@@ -62,8 +68,8 @@ spring:
       properties:
         spring.json.trusted.packages: "kr.hhplus.be.server.*"
         auto.offset.reset: earliest # 파티션 증설 시 메시지 누락 방지
-        enable.auto.commit: true # 자동 커밋 활성화
-        auto.commit.interval.ms: 1000 # 1초마다 커밋
+        # 커밋은 Spring 리스너 컨테이너가 "처리 후"에 한다 (Kafka 클라이언트의 주기적 자동 커밋을 끔)
+        enable.auto.commit: false
         heartbeat.interval.ms: 3000 # 하트비트 간격
         session.timeout.ms: 10000 # 세션 타임아웃 (하트비트의 3배)
         request.timeout.ms: 30000 # 요청 타임아웃

@@ -100,16 +100,19 @@ public class RedisCouponService {
             }
             decremented = true;
 
-            // 4단계: Kafka로 쿠폰 발급 이벤트 발행 (즉시 발행)
+            // 4단계: 요청 상태(PENDING)를 발행보다 먼저 저장
+            // 과거에는 발행 후에 저장해서, 컨슈머가 그 사이에 처리를 끝내고 COMPLETED를 쓰면
+            // 뒤늦게 저장된 PENDING이 덮어써 폴링이 영원히 PENDING을 반환할 수 있었다.
+            // 컨슈머는 메시지가 발행된 뒤에만 시작하므로, 먼저 저장하면 COMPLETED가 항상 나중에 쓰인다.
+            AsyncCouponIssueResponse response = AsyncCouponIssueResponse.pending(requestId, requestedAt);
+            saveRequestStatus(requestId, response);
+
+            // 5단계: Kafka로 쿠폰 발급 이벤트 발행 (실패하면 catch에서 FAILED로 바꾸고 Redis를 되돌림)
             CouponIssueEvent couponIssueEvent = CouponIssueEvent.create(couponId, userId, requestId);
             eventPublisher.publishEvent(couponIssueEvent);
 
             log.info("📤 Kafka로 쿠폰 발급 이벤트 발행: requestId={}, eventId={}",
                     requestId, couponIssueEvent.eventId());
-
-            // 5단계: 요청 상태 저장
-            AsyncCouponIssueResponse response = AsyncCouponIssueResponse.pending(requestId, requestedAt);
-            saveRequestStatus(requestId, response);
 
             log.info("✅ 쿠폰 발급 요청 접수: requestId={}", requestId);
             return response;

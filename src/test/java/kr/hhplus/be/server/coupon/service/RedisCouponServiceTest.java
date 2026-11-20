@@ -193,6 +193,27 @@ class RedisCouponServiceTest {
     }
 
     @Test
+    @DisplayName("요청 상태 PENDING은 Kafka 발행보다 먼저 저장한다 (컨슈머의 COMPLETED를 덮어쓰지 않도록)")
+    void requestCouponIssueAsync_ShouldSavePendingBeforePublishing() throws Exception {
+        // Given
+        when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(setOperations.isMember(anyString(), anyString())).thenReturn(false);
+        when(valueOperations.get(anyString())).thenReturn("5");
+        when(setOperations.add(anyString(), anyString())).thenReturn(1L);
+        when(valueOperations.decrement(anyString())).thenReturn(4L);
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+
+        // When
+        redisCouponService.requestCouponIssueAsync(new AsyncCouponIssueRequest(1L, 100L));
+
+        // Then: 상태 저장 → 발행 순서. 반대면 빠른 컨슈머의 COMPLETED를 PENDING이 덮어쓴다
+        var inOrder = inOrder(valueOperations, eventPublisher);
+        inOrder.verify(valueOperations).set(startsWith("coupon:request:"), anyString(), any(java.time.Duration.class));
+        inOrder.verify(eventPublisher).publishEvent(any());
+    }
+
+    @Test
     @DisplayName("Kafka 발행 실패 시 차감한 재고와 선점한 발급 기록을 모두 되돌린다")
     void requestCouponIssueAsync_ShouldRollbackAll_WhenPublishFails() {
         // Given

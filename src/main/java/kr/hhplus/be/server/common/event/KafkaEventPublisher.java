@@ -15,6 +15,8 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 import kr.hhplus.be.server.common.config.KafkaTopics;
+import kr.hhplus.be.server.common.exception.BusinessException;
+import kr.hhplus.be.server.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -102,7 +104,9 @@ public class KafkaEventPublisher implements EventPublisher {
                     event.getEventType(), event.getEventId(), e);
 
             // 발송 실패 시 예외 발생 (상위 서비스에서 처리)
-            throw new RuntimeException("Kafka 이벤트 발행 실패: " + e.getMessage(), e);
+            // 서버 버그(500)가 아니라 의존 시스템 장애(503)로 구분해, 클라이언트가 재시도할 수 있게 한다
+            throw new BusinessException(ErrorCode.EVENT_PUBLISH_FAILED,
+                    "Kafka 이벤트 발행 실패: " + e.getMessage(), e);
         }
     }
 

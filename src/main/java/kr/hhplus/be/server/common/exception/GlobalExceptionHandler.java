@@ -160,6 +160,10 @@ public class GlobalExceptionHandler {
             case DAILY_CHARGE_LIMIT_EXCEEDED, MAX_BALANCE_LIMIT_EXCEEDED ->
                 HttpStatus.TOO_MANY_REQUESTS;
 
+            // 503 Service Unavailable (의존 시스템 일시 장애 - 재시도 가능)
+            case EVENT_PUBLISH_FAILED ->
+                HttpStatus.SERVICE_UNAVAILABLE;
+
             // 500 Internal Server Error
             case INTERNAL_ERROR, PAYMENT_FAILED, PAYMENT_TIMEOUT ->
                 HttpStatus.INTERNAL_SERVER_ERROR;
