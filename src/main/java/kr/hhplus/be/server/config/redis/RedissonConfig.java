@@ -1,10 +1,9 @@
 package kr.hhplus.be.server.config.redis;
 
-import java.util.Map;
+import org.redisson.config.ClusterServersConfig;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import lombok.RequiredArgsConstructor;
@@ -21,12 +20,6 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class RedissonConfig {
 
-    @Value("${spring.data.redis.host:localhost}")
-    private String redisHost;
-
-    @Value("${spring.data.redis.port:6379}")
-    private int redisPort;
-
     private final RedisProperties redisProperties;
 
     @Bean
@@ -39,7 +32,7 @@ public class RedissonConfig {
                     .map(node -> "redis://" + node)
                     .toArray(String[]::new);
 
-            config.useClusterServers()
+            ClusterServersConfig clusterConfig = config.useClusterServers()
                     .addNodeAddress(redisUrls)
                     .setMasterConnectionPoolSize(16) // 마스터 커넥션 풀: 16개
                     .setSlaveConnectionPoolSize(16) // 슬레이브 커넥션 풀: 16개
@@ -48,16 +41,13 @@ public class RedissonConfig {
                     .setTimeout(3000)
                     .setRetryAttempts(3)
                     .setRetryInterval(1500)
-                    .setCheckSlotsCoverage(false) // 불완전한 클러스터에서도 작동
-                    // Docker 내부 IP를 외부 접근 가능한 IP로 매핑 (NAT)
-                    .setNatMap(Map.of(
-                        "172.18.0.2:7001", "127.0.0.1:7001",
-                        "172.18.0.3:7002", "127.0.0.1:7002", 
-                        "172.18.0.4:7003", "127.0.0.1:7003",
-                        "172.18.0.5:7004", "127.0.0.1:7004",
-                        "172.18.0.6:7005", "127.0.0.1:7005",
-                        "172.18.0.7:7006", "127.0.0.1:7006"
-                    ));
+                    .setCheckSlotsCoverage(false); // 불완전한 클러스터에서도 작동
+
+            // 로컬 개발용 주소 변환 (app.redis.nat-map, Lettuce와 같은 표를 씀).
+            // 과거에는 이 표가 코드에 하드코딩돼 있어 운영 클러스터에도 적용됐다.
+            if (!redisProperties.getNatMap().isEmpty()) {
+                clusterConfig.setNatMap(redisProperties.getNatMap());
+            }
         } else {
             // 단일 인스턴스 설정 (테스트 환경)
             config.useSingleServer()

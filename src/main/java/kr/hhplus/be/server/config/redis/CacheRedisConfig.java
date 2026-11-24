@@ -1,6 +1,7 @@
 package kr.hhplus.be.server.config.redis;
 
 import java.time.Duration;
+import java.util.Map;
 
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,6 +21,14 @@ import org.springframework.data.redis.serializer.Jackson2JsonRedisSerializer;
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import io.lettuce.core.cluster.ClusterClientOptions;
+import io.lettuce.core.cluster.ClusterTopologyRefreshOptions;
+import io.lettuce.core.internal.HostAndPort;
+import io.lettuce.core.resource.ClientResources;
+import io.lettuce.core.resource.DefaultClientResources;
+import io.lettuce.core.resource.DnsResolvers;
+import io.lettuce.core.resource.MappingSocketAddressResolver;
 
 /**
  * 캐시용 Redis 설정
@@ -51,10 +60,33 @@ public class CacheRedisConfig {
     @Value("${spring.cache.redis.time-to-live:1800000}")
     private long defaultTtl;
 
+    /**
+     * Lettuce 공용 리소스. 클러스터 주소 변환표(app.redis.nat-map)가 있으면 주소 변환을 등록한다.
+     *
+     * 클러스터는 노드가 알려준 주소로 재접속하는데, 로컬에서는 그 주소(172.18.x)가 도커 내부라 닿지 않는다.
+     * 과거에는 Redisson(분산락)에만 변환표가 있고 Lettuce에는 없어서, 클러스터 모드에서 락은 붙고
+     * 캐시·쿠폰·랭킹만 접속에 실패했다.
+     */
+    @Bean(destroyMethod = "shutdown")
+    public ClientResources lettuceClientResources() {
+        Map<String, String> natMap = redisProperties.getNatMap();
+        if (natMap.isEmpty()) {
+            return DefaultClientResources.create();
+        }
+        return DefaultClientResources.builder()
+                .socketAddressResolver(MappingSocketAddressResolver.create(DnsResolvers.UNRESOLVED,
+                        hostAndPort -> {
+                            String mapped = natMap.get(hostAndPort.getHostText() + ":" + hostAndPort.getPort());
+                            return mapped == null ? hostAndPort : HostAndPort.parse(mapped);
+                        }))
+                .build();
+    }
+
     @Bean("cacheRedisConnectionFactory")
     @Primary
-    public LettuceConnectionFactory cacheRedisConnectionFactory() {
-        LettucePoolingClientConfiguration poolConfig = LettucePoolingClientConfiguration.builder()
+    public LettuceConnectionFactory cacheRedisConnectionFactory(ClientResources lettuceClientResources) {
+        LettucePoolingClientConfiguration.LettucePoolingClientConfigurationBuilder builder = LettucePoolingClientConfiguration.builder()
+                .clientResources(lettuceClientResources)
                 .poolConfig(new GenericObjectPoolConfig<>() {
                     {
                         setMaxTotal(8); // 캐시용은 적은 커넥션으로 충분
@@ -65,8 +97,23 @@ public class CacheRedisConfig {
                         setTestWhileIdle(true);
                     }
                 })
-                .commandTimeout(Duration.ofMillis(2000))
-                .build();
+                .commandTimeout(Duration.ofMillis(2000));
+
+        if (redisProperties.isClusterMode()) {
+            // 클러스터 토폴로지 갱신: 장애로 레플리카가 승격돼도 새 마스터를 찾아가게 한다.
+            // Lettuce는 기본값으로 토폴로지를 다시 읽지 않는다. 실측에서 마스터를 내리자 그 노드에 있던
+            // 캐시 키는 승격이 끝난 뒤에도 60초 동안 한 번도 회복하지 못했다 (Redisson은 기본 갱신으로 회복).
+            // - 주기적 갱신: 일정 간격으로 다시 읽음
+            // - 적응형 갱신: 연결 실패·MOVED 리다이렉트 같은 신호가 오면 즉시 다시 읽음
+            builder.clientOptions(ClusterClientOptions.builder()
+                    .topologyRefreshOptions(ClusterTopologyRefreshOptions.builder()
+                            .enablePeriodicRefresh(Duration.ofSeconds(30))
+                            .enableAllAdaptiveRefreshTriggers()
+                            .adaptiveRefreshTriggersTimeout(Duration.ofSeconds(5))
+                            .build())
+                    .build());
+        }
+        LettucePoolingClientConfiguration poolConfig = builder.build();
 
         // 클러스터 환경인지 확인
         if (redisProperties.isClusterMode()) {
@@ -86,7 +133,7 @@ public class CacheRedisConfig {
     @Primary
     public RedisTemplate<String, Object> cacheRedisTemplate() {
         RedisTemplate<String, Object> template = new RedisTemplate<>();
-        template.setConnectionFactory(cacheRedisConnectionFactory());
+        template.setConnectionFactory(cacheRedisConnectionFactory(lettuceClientResources()));
 
         // Jackson2JsonRedisSerializer 생성 - 타입 정보 보존 설정
         ObjectMapper mapper = objectMapper.copy();
@@ -118,7 +165,7 @@ public class CacheRedisConfig {
                         org.springframework.data.redis.serializer.RedisSerializationContext.SerializationPair
                                 .fromSerializer(jsonSerializer));
 
-        return RedisCacheManager.builder(cacheRedisConnectionFactory())
+        return RedisCacheManager.builder(cacheRedisConnectionFactory(lettuceClientResources()))
                 .cacheDefaults(config)
                 .build();
     }

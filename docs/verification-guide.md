@@ -45,7 +45,7 @@ docker exec kafka kafka-topics --bootstrap-server kafka:29092 --list
 ```
 
 - `loadtest` 프로파일 = 단일 Redis(6379) + Kafka(9092) + MySQL(3306)
-- `local` 프로파일 = Redis 클러스터(7001~7006). 장애 시연용
+- `local` 프로파일 = Redis 클러스터(7001~7006). 장애 시연용 (아래 "클러스터로 검증할 때" 참고)
 - 기본 포트는 **8080**입니다. 이미 사용 중이면 `--server.port=8081`을 덧붙이되,
   **Swagger UI도 같은 포트로 열어야 합니다.** 서로 다른 포트에서 열면 브라우저가 CORS로 차단합니다
   (예: 8080에서 연 Swagger가 8081로 요청 → 차단)
@@ -53,8 +53,29 @@ docker exec kafka kafka-topics --bootstrap-server kafka:29092 --list
 기동 로그에 `Started ServerApplication in ...`이 보이면 준비 완료입니다.
 
 > **중요**: `ddl-auto: create-drop`이라 **앱을 재시작하면 DB가 초기화**됩니다.
-> 검증 중에는 앱을 재시작하지 마세요. Redis는 별도 컨테이너라 앱 재시작과 무관하게 남아 있어
-> DB와 Redis 상태가 어긋날 수 있습니다. 어긋나면 `docker exec redis-loadtest redis-cli flushall`.
+> Redis는 별도 컨테이너라 앱을 재시작해도 그대로 남아서, **캐시에 이전 DB의 재고가 남는** 식으로
+> DB와 Redis 상태가 어긋납니다(실제로 이 때문에 재고 검증 4건이 실패한 적이 있습니다).
+> **앱을 재시작할 때는 Redis도 함께 비우세요.**
+>
+> ```bash
+> # 단일 Redis (loadtest)
+> docker exec redis-loadtest redis-cli flushall
+> # 클러스터 (local): 마스터마다 비워야 함. 장애 시연 후에는 마스터가 바뀌므로 현재 마스터를 조회해서 비운다
+> for n in $(docker exec redis-7003 redis-cli -p 7003 cluster nodes | awk '$3 ~ /master/ && $3 !~ /fail/ {split($2,a,"[:@]"); print a[2]}'); do
+>   docker exec redis-$n redis-cli -p $n flushall
+> done
+> ```
+
+#### 클러스터로 검증할 때 (local 프로파일)
+
+클러스터 노드는 자기 주소를 도커 내부 주소(`172.18.0.x`)로 알려줍니다. 도커 밖(macOS)에서 도는 앱은 그 주소에 닿지 못하므로,
+local 프로파일의 `app.redis.nat-map`이 그 주소를 `localhost`의 같은 포트로 바꿔 접속합니다(Lettuce·Redisson 공통).
+
+```bash
+./gradlew bootRun --args='--spring.profiles.active=local'
+# E2E 스크립트도 클러스터를 보도록 지정 (-c: 다른 노드로의 리다이렉트를 따라감)
+REDIS_C=redis-7001 REDIS_ARGS="-c -p 7001" ./scripts/e2e-verify.sh
+```
 
 ### 0-3. 편의 변수
 
@@ -314,7 +335,7 @@ curl -s -X POST "$B/api/coupons/async/issue" \
 | **분산락** | `ecommerce:coupon:issue:{couponId}`<br>`ecommerce:user:{userId}` (충전·주문)<br>`ecommerce:product:{productId}` (주문, 상품마다) | Hash (Redisson 내부) | Redisson |
 | **캐시** | `products::{id}`, `popular-products::top10` | String (JSON) | Spring Cache |
 | **쿠폰 재고/중복** | `coupon:stock:{couponId}`<br>`coupon:issued:{couponId}`<br>`coupon:request:{requestId}` | String / Set / String | `RedisCouponService` |
-| **랭킹** | `ranking:product:daily:{yyyy-MM-dd}`<br>`ranking:product:3days:...` | Sorted Set | `ProductRankingService` |
+| **랭킹** | `ranking:{product}:daily:{yyyy-MM-dd}`<br>`ranking:{product}:3days:...` | Sorted Set | `ProductRankingService` |
 
 ### 3-2. 모니터링 API로 한눈에 보기
 
@@ -403,10 +424,10 @@ Redisson은 Lua 스크립트(`EVAL`)로 락을 잡기 때문에 `SET`이 아니�
 
 ```bash
 TODAY=$(date +%F)
-docker exec redis-loadtest redis-cli zrange "ranking:product:daily:$TODAY" 0 -1 WITHSCORES
+docker exec redis-loadtest redis-cli zrange "ranking:{product}:daily:$TODAY" 0 -1 WITHSCORES
 # 예: 1) "2"  2) "3"      ← 상품 2가 3개 팔림
 
-docker exec redis-loadtest redis-cli ttl "ranking:product:daily:$TODAY"
+docker exec redis-loadtest redis-cli ttl "ranking:{product}:daily:$TODAY"
 
 # API로도 확인
 curl -s "$B/api/ranking/products/daily" | jq
@@ -599,7 +620,7 @@ TODAY=$(date +%F)
 
 # 랭킹 멤버는 JSON 직렬화돼 따옴표가 포함된 문자열("9")로 저장된다 → '"9"'로 조회해야 한다 (9로 조회하면 항상 nil)
 # 주문 전
-docker exec redis-loadtest redis-cli zscore "ranking:product:daily:$TODAY" '"9"'
+docker exec redis-loadtest redis-cli zscore "ranking:{product}:daily:$TODAY" '"9"'
 docker exec kafka kafka-consumer-groups --bootstrap-server kafka:29092 \
   --describe --group data-platform-consumer-group | grep order-completed
 
@@ -608,7 +629,7 @@ curl -s -X POST "$B/api/v1/orders" -H 'Content-Type: application/json' \
   -d "{\"userId\":$U,\"items\":[{\"productId\":9,\"quantity\":2}]}" | jq -r '.data.orderNumber'
 
 # 주문 후 — 랭킹 점수 +2, order-completed 오프셋 +1
-docker exec redis-loadtest redis-cli zscore "ranking:product:daily:$TODAY" '"9"'
+docker exec redis-loadtest redis-cli zscore "ranking:{product}:daily:$TODAY" '"9"'
 docker exec kafka kafka-console-consumer --bootstrap-server kafka:29092 \
   --topic order-completed --from-beginning --timeout-ms 8000
 ```
@@ -620,7 +641,7 @@ curl -s -X POST "$B/api/v1/orders" -H 'Content-Type: application/json' \
   -d "{\"userId\":$U,\"items\":[{\"productId\":9,\"quantity\":9999}]}" > /dev/null
 
 # 랭킹 점수와 오프셋이 그대로인지 확인 → 그대로여야 정상
-docker exec redis-loadtest redis-cli zscore "ranking:product:daily:$TODAY" '"9"'
+docker exec redis-loadtest redis-cli zscore "ranking:{product}:daily:$TODAY" '"9"'
 ```
 
 트랜잭션 안에서 바로 발행했다면 "주문 완료" 이벤트만 나가고 주문은 없는 **유령 이벤트**가 생깁니다. `@TransactionalEventListener(AFTER_COMMIT)`이 이걸 막습니다.

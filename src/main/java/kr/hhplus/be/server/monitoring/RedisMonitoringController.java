@@ -125,7 +125,7 @@ public class RedisMonitoringController {
             "coupon:stock:*", // 비동기 쿠폰 재고
             "coupon:issued:*", // 비동기 쿠폰 중복방지 Set
             "coupon:request:*", // 비동기 발급 요청 상태
-            "ranking:product:*", // 상품 랭킹 ZSet
+            "ranking:{product}:*", // 상품 랭킹 ZSet
             "ecommerce:*", // 분산락
             "ecommerce:metrics:*" // 캐시 히트/미스 메트릭
         };

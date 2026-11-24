@@ -15,6 +15,7 @@
 #   ./scripts/e2e-verify.sh                 # 기본 http://localhost:8080
 #   B=http://localhost:8081 ./scripts/e2e-verify.sh
 #   APP_LOG=app.log ./scripts/e2e-verify.sh # 앱 로그 경로를 주면 컨슈머 실처리까지 검증 (12장)
+#   REDIS_C=redis-7001 REDIS_ARGS="-c -p 7001" ./scripts/e2e-verify.sh   # Redis 클러스터(local 프로파일) 검증
 # =============================================================================
 set -uo pipefail
 # 주의: macOS 기본 bash 3.2는 "$(... \"json\" ...)"처럼 명령 치환 안에 이스케이프된 JSON을 넣으면
@@ -23,6 +24,8 @@ set -uo pipefail
 B=${B:-http://localhost:8080}
 MYSQL_C=${MYSQL_C:-ecommerce-spring-boot-mysql-1}
 REDIS_C=${REDIS_C:-redis-loadtest}
+# 클러스터 검증: REDIS_C=redis-7001 REDIS_ARGS="-c -p 7001" (-c는 다른 노드로의 리다이렉트를 따라감)
+REDIS_ARGS=${REDIS_ARGS:-}
 KAFKA_C=${KAFKA_C:-kafka}
 TODAY=$(date +%F)
 BASE=$(( (RANDOM % 9000 + 1000) * 10 ))    # 실행마다 다른 사용자 ID 대역 (10,000 ~ 105,030)
@@ -45,7 +48,7 @@ check() { # check "설명" 실제값 기대값
 }
 
 sql()   { docker exec "$MYSQL_C" mysql -uapplication -papplication homeplus -N -e "$1" 2>/dev/null | tr -d '\r'; }
-rcli()  { docker exec "$REDIS_C" redis-cli "$@" | tr -d '\r'; }
+rcli()  { docker exec "$REDIS_C" redis-cli $REDIS_ARGS "$@" | tr -d '\r'; }
 offsets() { docker exec "$KAFKA_C" kafka-get-offsets --bootstrap-server kafka:29092 --topic "$1" 2>/dev/null \
             | awk -F: '{s+=$3} END{print s+0}'; }
 lag_once() { docker exec "$KAFKA_C" kafka-consumer-groups --bootstrap-server kafka:29092 --describe --group "$1" 2>/dev/null \
@@ -61,7 +64,7 @@ num()  { awk '{printf "%d", $1}'; }   # 50000.00 → 50000
 balance() { get "/api/v1/users/$1/balance" | jq -r '.data.balance' | num; }
 stock()   { get "/api/v1/products/$1" | jq -r '.data.stockQuantity'; }
 # 랭킹 ZSet 멤버는 JSON 직렬화돼 따옴표 포함 문자열("2")로 저장된다
-zscore()  { local s; s=$(rcli zscore "ranking:product:daily:$TODAY" "\"$1\""); echo "${s:-0}" | num; }
+zscore()  { local s; s=$(rcli zscore "ranking:{product}:daily:$TODAY" "\"$1\""); echo "${s:-0}" | num; }
 errcode() { post "$1" "$2" | jq -r '.error.code'; }
 
 # -----------------------------------------------------------------------------
@@ -288,6 +291,11 @@ for p in /api/ranking/products/daily /api/ranking/products/weekly /api/ranking/p
   check "GET $p" "$(code GET "$p")" "200"
 done
 # 누적 상태(다른 실행에서 많이 팔린 상품)에 따라 상위권이 바뀌므로 순위가 아니라 "포함 여부"로 본다
+# 3일 랭킹은 여러 키를 합치는 ZUNIONSTORE라 클러스터에서 키가 같은 슬롯에 있어야 동작한다.
+# 실패하면 앱이 당일 랭킹으로 대체해 200이 나오므로, 합산 결과 키가 실제로 생겼는지로 확인한다
+get /api/ranking/products/weekly >/dev/null
+check "3일 랭킹 합산 성공 (ZUNIONSTORE 결과 키 생성, 클러스터 CROSSSLOT 없음)" \
+  "$(rcli exists "ranking:{product}:3days:$TODAY")" "1"
 check "랭킹 API에 이번 실행에서 판매한 상품 2가 포함됨" \
   "$(get '/api/ranking/products/daily?limit=100' | jq '[.data[].productId] | index(2) != null')" "true"
 check "data-platform 컨슈머 order-completed LAG 0" "$(lag data-platform-consumer-group order-completed)" "0"

@@ -38,8 +38,8 @@ public class TestcontainersConfiguration {
     /**
      * Redisson(분산락)용 프로퍼티 동적 등록
      *
-     * @ServiceConnection은 Spring Data Redis에만 컨테이너 주소를 주입한다.
-     * RedissonConfig는 app.redis.* 프로퍼티를 직접 읽으므로,
+     * @ServiceConnection은 Spring Boot의 자동 Redis 설정에만 컨테이너 주소를 준다.
+     * 이 프로젝트는 Lettuce·Redisson 연결을 모두 코드로 만들고 app.redis.*를 읽으므로,
      * 컨테이너의 실제 host/port를 여기서 등록해줘야 localhost:6379로 빠지지 않는다.
      */
     @Bean
@@ -47,8 +47,6 @@ public class TestcontainersConfiguration {
         return registry -> {
             registry.add("app.redis.host", redisContainer::getHost);
             registry.add("app.redis.port", () -> redisContainer.getMappedPort(6379));
-            registry.add("spring.data.redis.host", redisContainer::getHost);
-            registry.add("spring.data.redis.port", () -> redisContainer.getMappedPort(6379));
         };
     }
 }

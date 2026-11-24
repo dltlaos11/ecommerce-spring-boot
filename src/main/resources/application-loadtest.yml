@@ -9,7 +9,7 @@ spring:
   # - local:    Redis 클러스터(7001~7006). 샤딩/페일오버 시연용.
   #             단, 클러스터는 토폴로지 조회로 받은 도커 내부 IP(172.18.x)로 재접속하므로
   #             호스트에서 실행되는 앱은 클라이언트별 NAT 매핑이 필요하다.
-  #             (Redisson에는 natMap이 있으나 Lettuce에는 없어 캐시/쿠폰 경로가 접속 실패)
+  #             (과거엔 Redisson에만 변환표가 있어 캐시/쿠폰 경로가 접속 실패. 지금은 local의 app.redis.nat-map을 둘 다 사용)
   # - loadtest: 단일 Redis(6379). 토폴로지 조회가 없어 주소 변환 문제가 구조적으로 사라지고,
   #             부하 측정 시 클러스터 리다이렉트라는 변수도 제거된다.
   #
@@ -17,16 +17,9 @@ spring:
   #       docker compose -f docker-compose-kafka.yml up -d
   #       ./gradlew bootRun --args='--spring.profiles.active=loadtest'
 
-  data:
-    redis:
-      host: localhost
-      port: 6379
-      timeout: 2000ms
-      lettuce:
-        pool:
-          max-active: 16
-          max-idle: 8
-          min-idle: 0
+  # Redis 접속 설정은 spring.data.redis.*가 아니라 app.redis.*에 있다.
+  # Lettuce(CacheRedisConfig)와 Redisson(RedissonConfig)이 연결을 코드로 직접 만들면서 둘 다 app.redis.*를 읽기 때문에,
+  # spring.data.redis.*는 적용되지 않는다 (과거 이 자리에 있던 커넥션 풀 16개 설정도 실제로는 코드의 8개가 쓰였다).
 
   kafka:
     bootstrap-servers: localhost:9092

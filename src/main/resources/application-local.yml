@@ -27,23 +27,9 @@ spring:
         use_sql_comments: true
     show-sql: true
 
-  data:
-    redis:
-      cluster:
-        nodes:
-          - 127.0.0.1:7001
-          - 127.0.0.1:7002
-          - 127.0.0.1:7003
-          - 127.0.0.1:7004
-          - 127.0.0.1:7005
-          - 127.0.0.1:7006
-        max-redirects: 3
-      timeout: 2000ms
-      lettuce:
-        pool:
-          max-active: 16
-          max-idle: 8
-          min-idle: 0
+  # Redis 접속 설정은 spring.data.redis.*가 아니라 app.redis.*에 있다.
+  # Lettuce(CacheRedisConfig)와 Redisson(RedissonConfig)이 연결을 코드로 직접 만들면서 둘 다 app.redis.*를 읽기 때문에,
+  # spring.data.redis.*는 적용되지 않는다 (과거 이 자리에 있던 커넥션 풀 16개 설정도 실제로는 코드의 8개가 쓰였다).
 
   # Kafka (spring.kafka.* 경로여야 KafkaAutoConfiguration이 인식한다)
   kafka:
@@ -93,6 +79,17 @@ app:
       - 127.0.0.1:7004
       - 127.0.0.1:7005
       - 127.0.0.1:7006
+    # 클러스터 노드 주소 변환 (로컬 전용). 노드는 도커 내부 주소(172.18.x)를 알려주는데,
+    # 도커 밖(macOS)의 앱은 그 주소에 닿지 못하므로 localhost의 공개 포트로 바꿔 접속한다.
+    # 주소는 docker-compose-local.yml의 ipv4_address / cluster-announce-ip와 일치해야 한다.
+    # 키에 '.'과 ':'가 있어 [ ]로 감싼다 (Spring Boot 맵 바인딩 규칙)
+    nat-map:
+      "[172.18.0.2:7001]": 127.0.0.1:7001
+      "[172.18.0.3:7002]": 127.0.0.1:7002
+      "[172.18.0.4:7003]": 127.0.0.1:7003
+      "[172.18.0.5:7004]": 127.0.0.1:7004
+      "[172.18.0.6:7005]": 127.0.0.1:7005
+      "[172.18.0.7:7006]": 127.0.0.1:7006
 
   cache:
     type: redis
@@ -128,12 +125,6 @@ kafka:
     notification: "notification-group"
 
 
-springdoc:
-  api-docs:
-    enabled: true
-    path: /v3/api-docs.yaml
-  swagger-ui:
-    enabled: true
 
 logging:
   level:

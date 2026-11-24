@@ -28,17 +28,9 @@ spring:
         use_sql_comments: false
     show-sql: false
 
-  data:
-    redis:
-      # TestContainers에서 자동 설정됨 (시스템 프로퍼티로 덮어씀)
-      host: localhost
-      port: 6379
-      timeout: 2000ms
-      lettuce:
-        pool:
-          max-active: 8
-          max-idle: 4
-          min-idle: 2
+  # Redis 접속 설정은 spring.data.redis.*가 아니라 app.redis.*에 있다.
+  # Lettuce(CacheRedisConfig)와 Redisson(RedissonConfig)이 연결을 코드로 직접 만들면서 둘 다 app.redis.*를 읽기 때문에,
+  # spring.data.redis.*는 적용되지 않는다 (과거 이 자리에 있던 커넥션 풀 16개 설정도 실제로는 코드의 8개가 쓰였다).
 
 # Redisson용 단일 인스턴스 설정
 app:

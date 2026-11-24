@@ -206,7 +206,7 @@ class RankingIntegrationTest {
         rankingService.handleOrderCompleted(event);
 
         // Then: TTL 확인
-        String dailyKey = "ranking:product:daily:" + LocalDate.now();
+        String dailyKey = "ranking:{product}:daily:" + LocalDate.now();
         Long ttl = redisTemplate.getExpire(dailyKey);
         
         // TTL이 설정되어 있고, 5일 이내인지 확인
