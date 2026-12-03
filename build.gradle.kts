@@ -57,6 +57,10 @@ dependencies {
     // Database
 	runtimeOnly("com.mysql:mysql-connector-j")
 
+	// 스키마 마이그레이션 (db/migration/V*__*.sql)
+	implementation("org.flywaydb:flyway-core")
+	implementation("org.flywaydb:flyway-mysql")
+
     // Test
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 	

@@ -52,7 +52,8 @@ docker exec kafka kafka-topics --bootstrap-server kafka:29092 --list
 
 기동 로그에 `Started ServerApplication in ...`이 보이면 준비 완료입니다.
 
-> **중요**: `ddl-auto: create-drop`이라 **앱을 재시작하면 DB가 초기화**됩니다.
+> **중요**: local·loadtest 프로파일은 `app.db.reset-on-start: true`라 **앱을 재시작하면 DB가 초기화**됩니다
+> (Flyway가 DB를 비우고 `db/migration` 스크립트로 다시 만듭니다. 운영 설정에서는 이 옵션을 끄고 이력 기반으로 쌓습니다).
 > Redis는 별도 컨테이너라 앱을 재시작해도 그대로 남아서, **캐시에 이전 DB의 재고가 남는** 식으로
 > DB와 Redis 상태가 어긋납니다(실제로 이 때문에 재고 검증 4건이 실패한 적이 있습니다).
 > **앱을 재시작할 때는 Redis도 함께 비우세요.**
@@ -766,7 +767,8 @@ docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication home
 | `존재하지 않는 요청 ID입니다` | Redis를 flush했거나 TTL(24h) 만료 | 새로 발급 요청 |
 | 쿠폰 재고 키가 없음 | `initialize-stock` 미호출 | `POST /api/coupons/async/{id}/initialize-stock` |
 | DB 한글이 `???` | mysql 클라이언트 charset | `--default-character-set=utf8mb4` 추가 |
-| 앱 재시작 후 데이터 사라짐 | `ddl-auto: create-drop` | 정상 동작. Redis도 함께 `flushall` 권장 |
+| 앱 재시작 후 데이터 사라짐 | `app.db.reset-on-start: true` (Flyway clean → migrate) | 정상 동작. Redis도 함께 `flushall` 권장 |
+| 기동 시 `Schema-validation: missing column ...` | 엔티티를 바꿨는데 마이그레이션 스크립트를 추가하지 않음 | `db/migration/V{다음번호}__설명.sql` 추가 |
 | `kafka-console-consumer`가 빈 결과 | `--property`(deprecated) 사용 또는 timeout 너무 짧음 | `--formatter-property`, `--timeout-ms 8000` |
 | console-consumer 끝에 `TimeoutException` | `--timeout-ms` 만료로 종료 | 정상 동작 |
 | 포트 8080 사용 중 | 다른 프로세스 | `lsof -nP -iTCP:8080 -sTCP:LISTEN`으로 확인 후 종료하거나 `--server.port=8081` |

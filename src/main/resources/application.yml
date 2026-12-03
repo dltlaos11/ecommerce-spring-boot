@@ -20,9 +20,15 @@ spring:
       leak-detection-threshold: 60000  # 1분 리크 감지
 
   #  JPA 설정
+  # 스키마는 Flyway 스크립트(db/migration/V*__*.sql)가 만들고, Hibernate는 엔티티와 맞는지 검증만 한다.
+  # 과거에는 ddl-auto=create-drop이라 유니크 제약 같은 스키마가 '앱이 만들어 줄 때만' 존재했다.
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
   jpa:
     hibernate:
-      ddl-auto: create-drop # 개발환경에서는 매번 새로 생성
+      ddl-auto: validate
     properties:
       hibernate:
         dialect: org.hibernate.dialect.MySQL8Dialect

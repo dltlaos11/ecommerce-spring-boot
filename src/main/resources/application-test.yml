@@ -14,6 +14,11 @@ spring:
       idle-timeout: 180000
       max-lifetime: 600000
 
+  # 테스트는 컨텍스트마다 빈 스키마가 필요해 create-drop을 유지한다.
+  # 마이그레이션 스크립트와 엔티티의 일치는 SchemaMigrationTest가 별도로 검증한다.
+  flyway:
+    enabled: false
+
   jpa:
     hibernate:
       ddl-auto: create-drop
