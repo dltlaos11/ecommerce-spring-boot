@@ -3,6 +3,7 @@ package kr.hhplus.be.server.coupon.service;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -13,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
+import kr.hhplus.be.server.coupon.dto.AsyncIssueResult;
 import kr.hhplus.be.server.coupon.dto.AvailableCouponResponse;
 import kr.hhplus.be.server.coupon.dto.CouponValidationResponse;
 import kr.hhplus.be.server.coupon.dto.IssuedCouponResponse;
@@ -49,6 +51,32 @@ public class CouponService {
         @Transactional
         public IssuedCouponResponse issueCoupon(Long couponId, Long userId) {
                 return processIssueCoupon(couponId, userId);
+        }
+
+        /**
+         * 비동기 발급 확정 (Kafka 컨슈머 전용)
+         *
+         * Redis 선착순 판정을 통과한 요청을 DB에 확정한다. 만료 같은 요청 단위 검증은 API 단계에서 끝났다.
+         * 발급 수량 증가와 사용자 쿠폰 저장은 동기 발급과 같은 쿼리를 써서, 두 경로가 같은 총량을 지킨다.
+         *
+         * 동시에 재전달된 메시지가 둘 다 중복 조회를 통과하면, 늦게 INSERT한 쪽이 유니크 제약에 걸려
+         * DataIntegrityViolationException이 그대로 전파된다(트랜잭션은 롤백되어 수량 증가도 취소된다).
+         * 트랜잭션 안에서는 이 예외를 정상 결과로 바꿀 수 없으므로(롤백 전용 표시) 호출자가 트랜잭션 밖에서 해석한다.
+         */
+        @Transactional
+        public AsyncIssueResult confirmAsyncIssue(Long couponId, Long userId) {
+                Optional<UserCoupon> existing = userCouponRepository.findByUserIdAndCouponId(userId, couponId);
+                if (existing.isPresent()) {
+                        return AsyncIssueResult.alreadyIssued(existing.get().getId());
+                }
+
+                // Redis 판정은 통과했지만 DB 기준으로 소진된 경우 (Redis 재고가 실제보다 많았던 경우)
+                if (!couponRepository.increaseIssuedQuantity(couponId)) {
+                        return AsyncIssueResult.exhausted();
+                }
+
+                UserCoupon saved = userCouponRepository.save(new UserCoupon(userId, couponId));
+                return AsyncIssueResult.issued(saved.getId());
         }
 
         /**

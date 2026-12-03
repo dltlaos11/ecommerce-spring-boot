@@ -65,6 +65,8 @@ class SharedResourceConsistencyIntegrationTest {
     private CouponRepository couponRepository;
     @Autowired
     private UserCouponRepository userCouponRepository;
+    @Autowired
+    private kr.hhplus.be.server.coupon.service.RedisCouponService redisCouponService;
 
     @Test
     @DisplayName("잔액: 같은 사용자가 서로 다른 상품을 동시에 주문해도 결제한 만큼 정확히 차감된다")
@@ -161,6 +163,42 @@ class SharedResourceConsistencyIntegrationTest {
         assertThat(issuedQuantity).isEqualTo(10);
     }
 
+    @Test
+    @DisplayName("쿠폰 발급 메시지 재전달: 같은 메시지가 동시에 여러 번 처리돼도 한 장만 발급되고 모두 성공으로 끝난다")
+    void 같은_발급_메시지가_동시에_재전달돼도_한_장만_발급되고_성공으로_끝난다() throws Exception {
+        // Given: at-least-once라 같은 메시지가 다시 올 수 있다. 리밸런스 중에는 두 컨슈머가 동시에 처리하기도 한다.
+        // 과거: 늦게 INSERT한 쪽이 유니크 제약에 걸리면 이를 일반 실패로 처리해 예외를 던지고 요청 상태를 FAILED로 덮었다.
+        // (실제 Kafka에서는 재시도가 COMPLETED로 되돌려 놓지만, 그 사이 사용자는 '실패'를 보고 성공 건이 DLT 후보가 된다)
+        Coupon coupon = testDataHelper.createLimitedCoupon(100);
+        long userId = 9501L;
+        String requestId = java.util.UUID.randomUUID().toString();
+        CouponIssueEvent event = CouponIssueEvent.create(coupon.getId(), userId, requestId);
+
+        // When: 같은 메시지를 8번 동시에 처리
+        List<Callable<Boolean>> deliveries = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            deliveries.add(() -> {
+                couponIssueConsumer.handleCouponIssue(event, "coupon:" + coupon.getId(), 0, 0L, event.eventId());
+                return true;
+            });
+        }
+        List<Boolean> succeeded = runConcurrently(deliveries);
+
+        // Then: 모든 처리가 예외 없이 끝나고, 발급은 정확히 1장, 요청 상태는 COMPLETED
+        int issuedRows = userCouponRepository.findByUserId(userId).stream()
+                .filter(userCoupon -> userCoupon.getCouponId().equals(coupon.getId()))
+                .toList().size();
+        int issuedQuantity = couponRepository.findById(coupon.getId()).orElseThrow().getIssuedQuantity();
+        String status = redisCouponService.getRequestStatus(requestId).status();
+        log.info("재전달 결과 - 예외 없이 끝난 처리: {}/8, 발급 행: {}, issued_quantity: {}, 요청 상태: {}",
+                succeeded.size(), issuedRows, issuedQuantity, status);
+
+        assertThat(succeeded).hasSize(8);
+        assertThat(issuedRows).isEqualTo(1);
+        assertThat(issuedQuantity).isEqualTo(1);
+        assertThat(status).isEqualTo("COMPLETED");
+    }
+
     /**
      * 작업들을 동시에 출발시키고, 성공한 결과만 모은다 (실패는 정상적인 거절일 수 있으므로 로그만 남김)
      */
@@ -175,7 +213,7 @@ class SharedResourceConsistencyIntegrationTest {
                     start.await();
                     results.add(task.call());
                 } catch (Exception e) {
-                    log.debug("동시 작업 실패: {}", e.getMessage());
+                    log.info("동시 작업 실패: {}", e.getMessage());
                 }
             });
         }

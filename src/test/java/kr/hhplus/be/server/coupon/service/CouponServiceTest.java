@@ -23,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
+import kr.hhplus.be.server.coupon.dto.AsyncIssueResult;
 import kr.hhplus.be.server.coupon.dto.AvailableCouponResponse;
 import kr.hhplus.be.server.coupon.dto.CouponValidationResponse;
 import kr.hhplus.be.server.coupon.dto.IssuedCouponResponse;
@@ -398,6 +399,45 @@ class CouponServiceTest {
         /**
          * 테스트용 Coupon 객체 생성 헬퍼 메서드
          */
+        @Test
+        @DisplayName("비동기 발급 확정: 처음 온 메시지는 수량을 올리고 발급한다")
+        void 비동기발급확정_발급() {
+                when(userCouponRepository.findByUserIdAndCouponId(1L, 10L)).thenReturn(Optional.empty());
+                when(couponRepository.increaseIssuedQuantity(10L)).thenReturn(true);
+                when(userCouponRepository.save(any(UserCoupon.class))).thenReturn(createTestUserCoupon(100L, 1L, 10L));
+
+                AsyncIssueResult result = couponService.confirmAsyncIssue(10L, 1L);
+
+                assertThat(result.outcome()).isEqualTo(AsyncIssueResult.Outcome.ISSUED);
+                assertThat(result.userCouponId()).isEqualTo(100L);
+        }
+
+        @Test
+        @DisplayName("비동기 발급 확정: 재전달된 메시지는 수량을 건드리지 않고 이미 발급됨을 돌려준다")
+        void 비동기발급확정_이미발급() {
+                when(userCouponRepository.findByUserIdAndCouponId(1L, 10L))
+                                .thenReturn(Optional.of(createTestUserCoupon(100L, 1L, 10L)));
+
+                AsyncIssueResult result = couponService.confirmAsyncIssue(10L, 1L);
+
+                assertThat(result.outcome()).isEqualTo(AsyncIssueResult.Outcome.ALREADY_ISSUED);
+                assertThat(result.userCouponId()).isEqualTo(100L);
+                verify(couponRepository, never()).increaseIssuedQuantity(anyLong());
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
+        }
+
+        @Test
+        @DisplayName("비동기 발급 확정: DB 기준 소진이면 예외 없이 소진을 돌려주고 저장하지 않는다")
+        void 비동기발급확정_소진() {
+                when(userCouponRepository.findByUserIdAndCouponId(1L, 10L)).thenReturn(Optional.empty());
+                when(couponRepository.increaseIssuedQuantity(10L)).thenReturn(false);
+
+                AsyncIssueResult result = couponService.confirmAsyncIssue(10L, 1L);
+
+                assertThat(result.outcome()).isEqualTo(AsyncIssueResult.Outcome.EXHAUSTED);
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
+        }
+
         private Coupon createTestCoupon(Long id, String name, Coupon.DiscountType discountType,
                         String discountValue, Integer totalQuantity, Integer issuedQuantity) {
                 Coupon coupon = new Coupon(
