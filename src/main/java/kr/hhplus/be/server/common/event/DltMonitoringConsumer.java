@@ -6,49 +6,24 @@ import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
 
+import kr.hhplus.be.server.common.config.KafkaTopics;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * DLT(Dead Letter Topic) 모니터링 Consumer
- * 
- * - 실패한 메시지들을 모니터링
- * - 알림 및 수동 복구를 위한 로깅
+ * 주문 완료(데이터 플랫폼 전송) DLT 모니터링 Consumer
+ *
+ * - 재시도를 모두 실패한 주문 이벤트를 알린다. 메시지는 DLT 토픽에 남아 있어 원인을 고친 뒤 재처리할 수 있다
  * - 실무에서는 슬랙 알림, 대시보드 연동 등으로 확장
+ * - 쿠폰 DLT는 보상이 필요해 쿠폰 쪽에서 따로 처리한다 (CouponIssueDltConsumer)
  */
 @Slf4j
 @Component
 public class DltMonitoringConsumer {
 
     /**
-     * 쿠폰 발급 실패 메시지 모니터링
-     */
-    @KafkaListener(topics = "coupon-issue.DLT", groupId = "dlt-monitoring-group")
-    public void handleCouponIssueDlt(
-            @Payload Object failedMessage,
-            @Header(name = KafkaHeaders.RECEIVED_TOPIC) String topic,
-            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key,
-            @Header(name = KafkaHeaders.RECEIVED_PARTITION) int partition,
-            @Header(name = KafkaHeaders.OFFSET) long offset) {
-
-        log.error("🚨 쿠폰 발급 실패 메시지 감지 [DLT]:");
-        log.error("  - Topic: {}", topic);
-        log.error("  - Key: {}", key);
-        log.error("  - Partition: {}, Offset: {}", partition, offset);
-        log.error("  - Message: {}", failedMessage);
-
-        // 실무에서는 여기에 추가 처리:
-        // 1. 슬랙/이메일 알림 발송
-        // 2. 모니터링 대시보드로 메트릭 전송
-        // 3. 자동 복구 시도 (비즈니스 규칙에 따라)
-        // 4. 데이터베이스에 실패 로그 저장
-
-        sendAlert("쿠폰 발급 실패", failedMessage, topic, key);
-    }
-
-    /**
      * 주문 완료 실패 메시지 모니터링
      */
-    @KafkaListener(topics = "order-completed.DLT", groupId = "dlt-monitoring-group")
+    @KafkaListener(topics = KafkaTopics.ORDER_COMPLETED_DLT, groupId = "dlt-monitoring-group")
     public void handleOrderCompletedDlt(
             @Payload Object failedMessage,
             @Header(name = KafkaHeaders.RECEIVED_TOPIC) String topic,

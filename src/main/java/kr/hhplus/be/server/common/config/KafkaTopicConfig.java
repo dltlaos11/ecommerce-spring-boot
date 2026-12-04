@@ -39,6 +39,26 @@ public class KafkaTopicConfig {
                 .build();
     }
 
+    /**
+     * DLT는 원본과 같은 파티션 번호로 보내므로(KafkaErrorHandlingConfiguration) 파티션 수를 원본과 맞춘다.
+     * 자동 생성에 맡기면 파티션 1개로 만들어져, 원본 파티션 1·2의 실패 메시지는 보낼 곳이 없다.
+     */
+    @Bean
+    public NewTopic couponIssueDltTopic() {
+        return TopicBuilder.name(KafkaTopics.COUPON_ISSUE_DLT)
+                .partitions(PARTITION_COUNT)
+                .replicas(REPLICA_COUNT)
+                .build();
+    }
+
+    @Bean
+    public NewTopic orderCompletedDltTopic() {
+        return TopicBuilder.name(KafkaTopics.ORDER_COMPLETED_DLT)
+                .partitions(PARTITION_COUNT)
+                .replicas(REPLICA_COUNT)
+                .build();
+    }
+
     @Bean
     public NewTopic generalEventsTopic() {
         return TopicBuilder.name(KafkaTopics.GENERAL_EVENTS)

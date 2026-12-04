@@ -47,6 +47,13 @@ public final class KafkaTopics {
     public static final String GENERAL_EVENTS = "general-events";
 
     /**
+     * 재시도를 모두 실패한 메시지를 보관하는 토픽 접미사 (예: coupon-issue.DLT)
+     */
+    public static final String DLT_SUFFIX = ".DLT";
+    public static final String COUPON_ISSUE_DLT = COUPON_ISSUE + DLT_SUFFIX;
+    public static final String ORDER_COMPLETED_DLT = ORDER_COMPLETED + DLT_SUFFIX;
+
+    /**
      * Consumer Group 이름들
      */
     public static final class ConsumerGroups {

@@ -319,9 +319,12 @@ if [[ -n "$APP_LOG" && -f "$APP_LOG" ]]; then
   check "재시도 소진으로 버려진 메시지 없음" "$(echo "$NEWLOG" | grep -c 'exhausted for')" "0"
   check "리스너 호출 실패 없음" "$(echo "$NEWLOG" | grep -c 'Listener method could not be invoked')" "0"
   check "데이터 플랫폼 수신 건수 = 성공 주문 수" "$(echo "$NEWLOG" | grep -c '데이터 플랫폼 주문 완료 이벤트 수신')" "$ORDERS_OK"
-  # 발행 측(DataPlatformEventHandler)도 같은 문구를 쓰므로 컨슈머 로그에만 있는 amount=로 구분
   check "데이터 플랫폼 처리 완료 건수 = 성공 주문 수 (누락 없음)" \
     "$(echo "$NEWLOG" | grep '데이터 플랫폼 전송 완료' | grep -c 'amount=')" "$ORDERS_OK"
+  # 과거에는 커밋 후 리스너가 직접 호출하는 경로가 하나 더 있어 주문 하나가 두 번 전송됐다
+  check "외부 전송은 주문당 한 번 (경로 단일화)" "$(echo "$NEWLOG" | grep -c '데이터 플랫폼 전송 성공 - messageId')" "$ORDERS_OK"
+  # 과거에는 이벤트의 주문 항목이 항상 빈 목록이었다 (items=0)
+  check "전송 이벤트에 주문 항목 포함 (items=0 없음)" "$(echo "$NEWLOG" | grep '외부 API 전송' | grep -c 'items=0$')" "0"
   check "쿠폰 컨슈머 처리 실패 없음" "$(echo "$NEWLOG" | grep -c '쿠폰 발급 처리 실패')" "0"
 else
   section "12. Kafka 컨슈머 실처리 — 건너뜀 (APP_LOG 미지정)"

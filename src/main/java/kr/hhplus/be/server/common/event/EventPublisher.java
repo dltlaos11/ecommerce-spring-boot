@@ -7,9 +7,9 @@ package kr.hhplus.be.server.common.event;
  * - ApplicationEvent에서 Kafka로 "갈아끼우기" 가능한 구조
  * - 구현체만 교체하면 되는 추상화
  * 
- * 피드백 반영:
- * - publishEventAfterCommit를 범용적으로 개선
- * - Kafka 환경에서도 동일한 시맨틱 보장
+ * 커밋 후 발행 보장이 필요한 이벤트는 이 인터페이스로 바로 보내지 않고 Outbox에 기록한다
+ * (OutboxEventRecorder → OutboxRelay가 이 인터페이스로 발행).
+ * 과거의 publishEventAfterCommit(커밋 후 @Async 발행)는 커밋과 발행 사이 장애에 이벤트를 잃어 제거했다.
  */
 public interface EventPublisher {
     
@@ -20,22 +20,4 @@ public interface EventPublisher {
      * @param event 발행할 도메인 이벤트
      */
     void publishEvent(DomainEvent event);
-    
-    /**
-     * 안전한 이벤트 발행 (커밋 후)
-     * 
-     * Spring: 트랜잭션 커밋 후 발행
-     * Kafka: Producer 트랜잭션 커밋 후 발행
-     * 
-     * @param event 발행할 도메인 이벤트
-     */
-    void publishEventAfterCommit(DomainEvent event);
-    
-    /**
-     * 비동기 이벤트 발행
-     * 발행 후 즉시 리턴, 백그라운드에서 처리
-     * 
-     * @param event 발행할 도메인 이벤트
-     */
-    void publishEventAsync(DomainEvent event);
 }

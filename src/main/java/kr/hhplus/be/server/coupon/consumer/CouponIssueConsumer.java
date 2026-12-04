@@ -43,9 +43,9 @@ public class CouponIssueConsumer {
     /**
      * 쿠폰 발급 이벤트 처리
      * 
-     * 파티션 전략:
-     * - 쿠폰ID를 키로 사용하여 동일 쿠폰은 같은 파티션으로
-     * - 단일 쿠폰의 순서 보장 (선착순 보장)
+     * 파티션 전략: 사용자 기준 키 (CouponIssueEvent.getPartitionKey)
+     * - 선착순은 Redis에서 이미 결정됐으므로 쿠폰별 순서가 필요 없다
+     * - 인기 쿠폰 하나의 요청이 여러 파티션으로 퍼져 컨슈머 여러 개가 함께 처리한다
      */
     @KafkaListener(topics = "${kafka.topics.coupon-issue}", groupId = "${kafka.consumer-groups.coupon-issue}", concurrency = "${app.kafka.listeners.coupon-issue.concurrency:3}")
     public void handleCouponIssue(

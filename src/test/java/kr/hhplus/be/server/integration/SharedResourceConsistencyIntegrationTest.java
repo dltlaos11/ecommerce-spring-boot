@@ -139,7 +139,7 @@ class SharedResourceConsistencyIntegrationTest {
         Coupon coupon = testDataHelper.createLimitedCoupon(10);
         for (long userId = 9301L; userId <= 9306L; userId++) {
             couponIssueConsumer.handleCouponIssue(
-                    CouponIssueEvent.create(coupon.getId(), userId, null), "coupon:" + coupon.getId(), 0, 0L, null);
+                    CouponIssueEvent.create(coupon.getId(), userId, null), "user:" + userId, 0, 0L, null);
         }
 
         // When: 다른 사용자 10명이 동기 경로로 동시에 발급 시도
@@ -178,7 +178,7 @@ class SharedResourceConsistencyIntegrationTest {
         List<Callable<Boolean>> deliveries = new ArrayList<>();
         for (int i = 0; i < 8; i++) {
             deliveries.add(() -> {
-                couponIssueConsumer.handleCouponIssue(event, "coupon:" + coupon.getId(), 0, 0L, event.eventId());
+                couponIssueConsumer.handleCouponIssue(event, "user:" + userId, 0, 0L, event.eventId());
                 return true;
             });
         }

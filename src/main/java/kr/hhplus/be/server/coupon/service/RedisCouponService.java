@@ -331,6 +331,30 @@ public class RedisCouponService {
     }
 
     /**
+     * DB 저장에 끝내 실패한 발급의 Redis 선점을 되돌린다 (쿠폰 DLT 컨슈머가 호출하는 보상).
+     *
+     * 되돌리지 않으면 재고 1개가 사라진 채 남고, 발급 기록 때문에 사용자는 재요청도 할 수 없다.
+     *
+     * 발급 기록 삭제(SREM)가 실제로 지웠을 때만 재고를 늘린다(INCR). DLT 메시지가 다시 와도
+     * 두 번째 SREM은 0을 반환하므로 재고가 두 번 늘지 않는다. 둘 사이에 실패하면 재고 1개가
+     * 줄어든 채 남는데, 초과 발급보다 덜 발급하는 쪽이 안전하다.
+     *
+     * Redis 오류는 그대로 던진다(호출 측이 재시도하도록).
+     *
+     * @return 이번 호출로 실제로 되돌렸으면 true, 이미 되돌려져 있었으면 false
+     */
+    public boolean compensateFailedIssue(Long couponId, Long userId) {
+        Long removed = redisTemplate.opsForSet().remove(COUPON_ISSUED_KEY + couponId, toRedisString(userId));
+        if (removed == null || removed == 0) {
+            log.info("보상 생략 - 발급 기록이 이미 없음: couponId={}, userId={}", couponId, userId);
+            return false;
+        }
+        redisTemplate.opsForValue().increment(COUPON_STOCK_KEY + couponId);
+        log.warn("↩️ 쿠폰 발급 보상 완료 - 발급 기록 삭제, 재고 +1: couponId={}, userId={}", couponId, userId);
+        return true;
+    }
+
+    /**
      * 처리 큐 크기 조회 (모니터링용)
      */
     public Long getQueueSize() {

@@ -15,6 +15,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+
+import kr.hhplus.be.server.common.outbox.OutboxEventRecorder;
+import kr.hhplus.be.server.order.event.OrderDataPlatformEvent;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -61,6 +64,11 @@ class OrderServiceTest {
 
     @Mock
     private ProductService productService;
+
+    // 과거에는 이벤트 발행기를 목으로 넣지 않아 null이었는데, 발행 예외를 서비스가 삼켜서 테스트가 통과했다.
+    // Outbox 기록 실패는 이제 삼키지 않으므로(이벤트 없는 주문 방지) 목이 필요하다.
+    @Mock
+    private OutboxEventRecorder outboxEventRecorder;
 
     @InjectMocks
     private OrderService orderService;
@@ -111,6 +119,7 @@ class OrderServiceTest {
 
         // Mock 호출 검증
         verify(orderRepository, times(2)).save(any(Order.class)); // 생성 + 완료 처리로 2번 호출
+        verify(outboxEventRecorder).record(any(OrderDataPlatformEvent.class)); // 주문과 같은 트랜잭션으로 Outbox 기록
         verify(orderItemRepository).save(any(OrderItem.class));
         verify(paymentRepository).save(any(Payment.class));
     }

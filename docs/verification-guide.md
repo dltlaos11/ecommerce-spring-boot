@@ -501,9 +501,9 @@ docker exec kafka kafka-console-consumer --bootstrap-server kafka:29092 \
   --formatter-property print.key=true --formatter-property key.separator=' | '
 ```
 
-출력 예시 — **키가 `coupon:{couponId}`** 이고 값이 이벤트 JSON입니다:
+출력 예시 — **키가 `user:{userId}`** 이고 값이 이벤트 JSON입니다 (토픽에 이전 실행의 `coupon:{couponId}` 키 메시지가 남아 있을 수 있습니다):
 ```
-coupon:1 | {"eventId":"...","couponId":1,"userId":903,"requestId":"3fc5e3b6-...","issuedAt":[2026,8,11,...]}
+user:903 | {"eventId":"...","couponId":1,"userId":903,"requestId":"3fc5e3b6-...","issuedAt":[2026,8,11,...]}
 ```
 
 > **주의 2가지**
@@ -543,7 +543,7 @@ coupon-issue-consumer-group  coupon-issue  2         1              1           
 - `CURRENT-OFFSET`이 `-`인 파티션은 "이 그룹이 아직 한 번도 커밋하지 않음"입니다. 메시지가 그 파티션에 오지 않았다면 정상입니다
 
 **파티션 배정에 대해 알아둘 점**
-- `coupon-issue`의 메시지 키는 `coupon:{couponId}`입니다. 같은 쿠폰은 **항상 같은 파티션**으로 가므로, 쿠폰 하나에 트래픽이 몰리는 선착순 이벤트에서는 **컨슈머 3개 중 1개만 일합니다** (핫 키). 쿠폰별 처리 순서를 얻는 대신 병렬성을 포기한 트레이드오프이며, 부하 테스트에서 확인할 지점입니다
+- `coupon-issue`의 메시지 키는 `user:{userId}`입니다. 과거에는 `coupon:{couponId}`라 같은 쿠폰이 **항상 같은 파티션**으로 가서, 선착순 이벤트에서 **컨슈머 3개 중 1개만 일했습니다** (핫 키, 실측 30건 → 파티션 하나). 선착순은 Redis에서 이미 결정돼 쿠폰별 순서가 필요 없어 사용자 기준으로 바꿨습니다. 처리량 변화는 부하 테스트에서 확인할 지점입니다
 - `order-completed`는 키가 `null`입니다. null 키는 라운드로빈이 아니라 **Sticky 파티셔너**(배치가 찰 때까지 한 파티션)라서, 수동 검증처럼 트래픽이 적으면 모든 메시지가 한 파티션에 쌓입니다. 고장이 아닙니다
 
 앱 로그에서도 확인:

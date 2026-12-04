@@ -22,7 +22,7 @@ import kr.hhplus.be.server.order.dto.OrderItemResponse;
 import kr.hhplus.be.server.order.dto.OrderResponse;
 import kr.hhplus.be.server.order.event.OrderCompletedEvent;
 import kr.hhplus.be.server.order.event.OrderDataPlatformEvent;
-import kr.hhplus.be.server.common.event.EventPublisher;
+import kr.hhplus.be.server.common.outbox.OutboxEventRecorder;
 import kr.hhplus.be.server.order.exception.OrderNotFoundException;
 import kr.hhplus.be.server.order.repository.OrderItemRepository;
 import kr.hhplus.be.server.order.repository.OrderRepository;
@@ -43,7 +43,7 @@ public class OrderService {
         private final PaymentRepository paymentRepository;
         private final ProductService productService;
         private final ApplicationEventPublisher eventPublisher;
-        private final EventPublisher domainEventPublisher;
+        private final OutboxEventRecorder outboxEventRecorder;
 
         public OrderResponse createOrderWithProductInfo(CreateOrderRequest request, BigDecimal totalAmount,
                         BigDecimal discountAmount, BigDecimal finalAmount,
@@ -76,8 +76,8 @@ public class OrderService {
                 // 6. 주문 완료 이벤트 발행 (랭킹 시스템용)
                 publishOrderCompletedEvents(savedOrder, orderItems);
                 
-                // 7. 데이터 플랫폼 전송 이벤트 발행 (트랜잭션 커밋 후 비동기 처리)
-                publishOrderDataPlatformEvent(savedOrder);
+                // 7. 데이터 플랫폼 전송 이벤트를 Outbox에 기록 (주문과 같은 트랜잭션, 발행은 OutboxRelay)
+                publishOrderDataPlatformEvent(savedOrder, orderItems);
 
                 log.info("✅ 주문 생성 완료: 주문번호 = {}, ID = {}", orderNumber, savedOrder.getId());
 
@@ -266,17 +266,18 @@ public class OrderService {
         }
 
         /**
-         * 데이터 플랫폼 전송 이벤트 발행
+         * 데이터 플랫폼 전송 이벤트를 Outbox에 기록한다.
+         *
+         * 과거에는 커밋 후 @Async 리스너가 바로 Kafka로 보내, 커밋과 발행 사이에 Kafka 장애나 앱 종료가 나면
+         * 이벤트가 사라졌다(실측: Kafka 중지 상태에서 주문 10건 중 8건 유실). 지금은 주문과 함께 커밋되고,
+         * Kafka가 죽어 있어도 PENDING으로 남았다가 살아나면 발행된다.
+         *
+         * 기록 실패는 삼키지 않는다. 이벤트 없는 주문이 생기느니 주문을 실패시킨다.
          */
-        private void publishOrderDataPlatformEvent(Order order) {
-                try {
-                        OrderDataPlatformEvent event = OrderDataPlatformEvent.from(order);
-                        domainEventPublisher.publishEventAfterCommit(event);
-                        log.debug("📤 데이터 플랫폼 전송 이벤트 발행: orderId={}, eventId={}", 
-                                order.getId(), event.getEventId());
-
-                } catch (Exception e) {
-                        log.error("❌ 데이터 플랫폼 전송 이벤트 발행 실패: orderId={}", order.getId(), e);
-                }
+        private void publishOrderDataPlatformEvent(Order order, List<OrderItem> orderItems) {
+                OrderDataPlatformEvent event = OrderDataPlatformEvent.from(order, orderItems);
+                outboxEventRecorder.record(event);
+                log.debug("📥 데이터 플랫폼 전송 이벤트 Outbox 기록: orderId={}, eventId={}",
+                        order.getId(), event.getEventId());
         }
 }
