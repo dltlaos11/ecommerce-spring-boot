@@ -165,8 +165,12 @@ public class CacheRedisConfig {
                         org.springframework.data.redis.serializer.RedisSerializationContext.SerializationPair
                                 .fromSerializer(jsonSerializer));
 
+        // transactionAware: 트랜잭션 안의 캐시 삭제·저장을 커밋 후로 미룬다(롤백되면 하지 않는다).
+        // 과거에는 재고 차감 트랜잭션 안에서 캐시를 바로 지워, 커밋 전에 들어온 조회가 차감 전 재고를
+        // DB에서 읽어 다시 캐시에 넣었다. 커밋 후에도 TTL 동안 틀린 재고가 나갔다(CacheEvictAfterCommitTest).
         return RedisCacheManager.builder(cacheRedisConnectionFactory(lettuceClientResources()))
                 .cacheDefaults(config)
+                .transactionAware()
                 .build();
     }
 }
