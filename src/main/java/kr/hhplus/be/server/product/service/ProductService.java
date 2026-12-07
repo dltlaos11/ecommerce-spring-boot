@@ -1,20 +1,14 @@
 package kr.hhplus.be.server.product.service;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 
 import kr.hhplus.be.server.common.exception.ErrorCode;
-import kr.hhplus.be.server.order.domain.OrderItem;
-import kr.hhplus.be.server.order.repository.OrderItemRepository;
 import kr.hhplus.be.server.product.cache.ProductCacheService;
 import kr.hhplus.be.server.product.domain.Product;
-import kr.hhplus.be.server.product.dto.PopularProductResponse;
 import kr.hhplus.be.server.product.dto.ProductResponse;
 import kr.hhplus.be.server.product.exception.InsufficientStockException;
 import kr.hhplus.be.server.product.exception.ProductNotFoundException;
@@ -29,7 +23,6 @@ import lombok.extern.slf4j.Slf4j;
 public class ProductService {
 
     private final ProductRepository productRepository;
-    private final OrderItemRepository orderItemRepository;
     private final ProductCacheService productCacheService;
 
     public List<ProductResponse> getAllProducts() {
@@ -82,60 +75,6 @@ public class ProductService {
         return products.stream()
                 .map(this::convertToResponse)
                 .toList();
-    }
-
-    public List<PopularProductResponse> getPopularProducts(int limit, int days) {
-
-        LocalDateTime startDate = LocalDateTime.now().minusDays(days);
-
-        // 1. 기간 내 모든 주문 항목 조회
-        List<OrderItem> recentOrderItems = orderItemRepository.findAll().stream()
-                .filter(item -> item.getCreatedAt().isAfter(startDate))
-                .collect(Collectors.toList());
-
-        // 2. 상품별 판매 통계 집계
-        Map<Long, ProductSalesStats> salesStatsMap = recentOrderItems.stream()
-                .collect(Collectors.groupingBy(
-                        OrderItem::getProductId,
-                        Collectors.collectingAndThen(
-                                Collectors.toList(),
-                                this::calculateProductSalesStats)));
-
-        AtomicInteger rank = new AtomicInteger(1);
-        List<PopularProductResponse> popularProducts = salesStatsMap.values().stream()
-                .sorted((a, b) -> Integer.compare(b.totalQuantity, a.totalQuantity))
-                .limit(limit)
-                .map(stats -> new PopularProductResponse(
-                        rank.getAndIncrement(),
-                        stats.productId,
-                        stats.productName,
-                        stats.productPrice,
-                        stats.totalQuantity,
-                        stats.totalAmount))
-                .collect(Collectors.toList());
-
-        return popularProducts;
-    }
-
-    private ProductSalesStats calculateProductSalesStats(List<OrderItem> items) {
-        if (items.isEmpty()) {
-            throw new IllegalArgumentException("주문 항목이 비어있습니다.");
-        }
-
-        OrderItem firstItem = items.get(0);
-        Long productId = firstItem.getProductId();
-        String productName = firstItem.getProductName();
-        BigDecimal productPrice = firstItem.getProductPrice();
-
-        int totalQuantity = items.stream()
-                .mapToInt(OrderItem::getQuantity)
-                .sum();
-
-        BigDecimal totalAmount = items.stream()
-                .map(OrderItem::getSubtotal)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        return new ProductSalesStats(productId, productName, productPrice, totalQuantity, totalAmount);
     }
 
     public boolean hasEnoughStock(Long productId, int quantity) {
@@ -237,20 +176,4 @@ public class ProductService {
                 product.getCreatedAt());
     }
 
-    private static class ProductSalesStats {
-        final Long productId;
-        final String productName;
-        final BigDecimal productPrice;
-        final Integer totalQuantity;
-        final BigDecimal totalAmount;
-
-        ProductSalesStats(Long productId, String productName, BigDecimal productPrice,
-                Integer totalQuantity, BigDecimal totalAmount) {
-            this.productId = productId;
-            this.productName = productName;
-            this.productPrice = productPrice;
-            this.totalQuantity = totalQuantity;
-            this.totalAmount = totalAmount;
-        }
-    }
 }

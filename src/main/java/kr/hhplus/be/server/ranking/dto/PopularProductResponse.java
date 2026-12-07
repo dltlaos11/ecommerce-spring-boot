@@ -1,4 +1,4 @@
-package kr.hhplus.be.server.product.dto;
+package kr.hhplus.be.server.ranking.dto;
 
 import java.math.BigDecimal;
 

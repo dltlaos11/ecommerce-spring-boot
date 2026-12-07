@@ -1,5 +1,6 @@
 package kr.hhplus.be.server.order.repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -34,4 +35,12 @@ public interface OrderItemRepository {
      * @return 해당 주문들의 모든 항목
      */
     List<OrderItem> findByOrderIdIn(List<Long> orderIds);
+
+    /**
+     * 기간 내 판매 수량 상위 상품 (DB에서 집계)
+     *
+     * 과거에는 주문 항목 테이블 전체를 읽어(findAll) 자바에서 기간을 거르고 집계했다.
+     * 주문이 쌓일수록 매 요청이 느려지고 메모리를 쓴다.
+     */
+    List<ProductSalesSummary> findTopSellingSince(LocalDateTime since, int limit);
 }

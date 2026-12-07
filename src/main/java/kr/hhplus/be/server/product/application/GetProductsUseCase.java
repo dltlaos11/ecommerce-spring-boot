@@ -6,7 +6,6 @@ import java.math.BigDecimal;
 import java.util.List;
 
 import kr.hhplus.be.server.common.annotation.UseCase;
-import kr.hhplus.be.server.product.dto.PopularProductResponse;
 import kr.hhplus.be.server.product.dto.ProductResponse;
 import kr.hhplus.be.server.product.service.ProductService;
 import lombok.RequiredArgsConstructor;
@@ -60,13 +59,6 @@ public class GetProductsUseCase {
      */
     public List<ProductResponse> executeGetAvailable() {
         return productService.getAvailableProducts();
-    }
-
-    /**
-     * 인기 상품 조회
-     */
-    public List<PopularProductResponse> executeGetPopular(int limit, int days) {
-        return productService.getPopularProducts(limit, days);
     }
 
     /**

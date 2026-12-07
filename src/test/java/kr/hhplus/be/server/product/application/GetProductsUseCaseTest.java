@@ -15,7 +15,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import kr.hhplus.be.server.product.dto.PopularProductResponse;
 import kr.hhplus.be.server.product.dto.ProductResponse;
 import kr.hhplus.be.server.product.service.ProductService;
 
@@ -156,34 +155,6 @@ class GetProductsUseCaseTest {
         }
 
         @Test
-        @DisplayName("인기 상품 조회 성공 - 판매량 기준 상위 N개 상품을 조회한다")
-        void 인기상품조회_성공() {
-                // Given
-                int limit = 5;
-                int days = 30;
-                List<PopularProductResponse> expectedProducts = List.of(
-                                new PopularProductResponse(1, 1L, "인기상품1", new BigDecimal("100000"), 50,
-                                                new BigDecimal("5000000")),
-                                new PopularProductResponse(2, 2L, "인기상품2", new BigDecimal("200000"), 30,
-                                                new BigDecimal("6000000")));
-
-                when(productService.getPopularProducts(limit, days)).thenReturn(expectedProducts);
-
-                // When
-                List<PopularProductResponse> responses = getProductsUseCase.executeGetPopular(limit, days);
-
-                // Then
-                assertThat(responses).hasSize(2);
-                assertThat(responses)
-                                .extracting(PopularProductResponse::rank)
-                                .containsExactly(1, 2);
-                assertThat(responses.get(0).totalSalesQuantity())
-                                .isGreaterThanOrEqualTo(responses.get(1).totalSalesQuantity());
-
-                verify(productService).getPopularProducts(limit, days);
-        }
-
-        @Test
         @DisplayName("재고 확인 성공 - 상품의 재고가 충분한지 확인한다")
         void 재고확인_성공() {
                 // Given
@@ -236,7 +207,7 @@ class GetProductsUseCaseTest {
                 // Then: 조회 관련 execute 메서드들만 존재해야 함
                 assertThat(publicMethods).containsExactly(
                                 "executeGet", "executeGetAll", "executeGetAvailable",
-                                "executeGetPopular", "executeSearch", "executeSearchByPrice", "executeStockCheck");
+                                "executeSearch", "executeSearchByPrice", "executeStockCheck");
         }
 
         @Test

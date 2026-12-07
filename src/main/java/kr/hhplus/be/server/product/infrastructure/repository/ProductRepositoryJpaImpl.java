@@ -6,65 +6,59 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * 트랜잭션은 호출하는 UseCase/Service가 연다. 이 클래스는 트랜잭션을 선언하지 않는다.
+ * 과거에는 메서드마다 @Transactional이 있어, 호출 측이 트랜잭션을 빠뜨려도 메서드별로 따로 커밋되며 조용히 동작했다.
+ * 이제 원자적 UPDATE(@Modifying)는 트랜잭션 밖에서 부르면 TransactionRequiredException으로 실패한다.
+ */
 @Slf4j
 @Repository
 @RequiredArgsConstructor
-@Transactional
 public class ProductRepositoryJpaImpl implements ProductRepository {
 
     private final ProductJpaRepository jpaRepository;
 
-    @PersistenceContext
-    private EntityManager entityManager;
+    private final EntityManager entityManager;
 
     @Override
-    @Transactional(readOnly = true)
     public Optional<Product> findById(Long id) {
         return jpaRepository.findById(id);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<Product> findAll() {
         return jpaRepository.findAll();
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<Product> findAllById(List<Long> ids) {
         return jpaRepository.findAllById(ids);
     }
 
     @Override
-    @Transactional
     public Product save(Product product) {
         return jpaRepository.save(product);
     }
 
     @Override
-    @Transactional
     public void delete(Product product) {
         jpaRepository.delete(product);
     }
 
     @Override
-    @Transactional
     public void deleteById(Long id) {
         jpaRepository.deleteById(id);
         log.debug("🗑️ 상품 삭제: id = {}", id);
     }
 
     @Override
-    @Transactional
     public boolean decreaseStock(Long productId, int quantity) {
         int updated = jpaRepository.decreaseStock(productId, quantity, LocalDateTime.now());
         if (updated == 0) {
@@ -83,19 +77,16 @@ public class ProductRepositoryJpaImpl implements ProductRepository {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<Product> findByNameContaining(String name) {
         return jpaRepository.findByNameContainingIgnoreCase(name);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<Product> findByPriceBetween(BigDecimal minPrice, BigDecimal maxPrice) {
         return jpaRepository.findByPriceBetween(minPrice, maxPrice);
     }
 
     @Override
-    @Transactional(readOnly = true)
     public List<Product> findByStockQuantityGreaterThan(Integer quantity) {
         return jpaRepository.findByStockQuantityGreaterThan(quantity);
     }

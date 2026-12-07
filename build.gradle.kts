@@ -69,6 +69,9 @@ dependencies {
 	testImplementation("org.testcontainers:junit-jupiter")
 	testImplementation("org.testcontainers:mysql")
 	testImplementation("org.testcontainers:testcontainers")
+
+	// 아키텍처 규칙 테스트 (패키지 순환 의존 금지)
+	testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
 	
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 	

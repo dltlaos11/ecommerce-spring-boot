@@ -11,7 +11,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.product.application.GetProductsUseCase;
-import kr.hhplus.be.server.product.dto.PopularProductResponse;
 import kr.hhplus.be.server.product.dto.ProductResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -87,33 +86,6 @@ public class ProductController {
         productId, quantity, product.stockQuantity(), available);
 
     return CommonResponse.success(response);
-  }
-
-  /**
-   * 인기 상품 조회
-   */
-  @GetMapping("/popular")
-  @Operation(summary = "인기 상품 조회", description = """
-      판매량 기준 인기 상품 상위 N개를 조회합니다. `popular-products::top10` 키로 캐시됩니다.
-
-      실시간 랭킹은 `GET /api/ranking/products/daily`(Redis Sorted Set)를 사용하세요.
-      """)
-  public CommonResponse<List<PopularProductResponse>> getPopularProducts(
-      @Parameter(description = "조회할 상품 개수", example = "5") @RequestParam(defaultValue = "5") int limit,
-      @Parameter(description = "조회 기간 (일)", example = "7") @RequestParam(defaultValue = "30") int days) {
-
-    if (limit <= 0 || limit > 100) {
-      throw new IllegalArgumentException("조회 개수는 1-100 사이여야 합니다.");
-    }
-    if (days <= 0 || days > 365) {
-      throw new IllegalArgumentException("조회 기간은 1-365일 사이여야 합니다.");
-    }
-
-    log.info("인기 상품 조회 요청 - limit: {}, 기간: {}일", limit, days);
-
-    List<PopularProductResponse> popularProducts = getProductsUseCase.executeGetPopular(limit, days);
-
-    return CommonResponse.success(popularProducts);
   }
 
   /**
