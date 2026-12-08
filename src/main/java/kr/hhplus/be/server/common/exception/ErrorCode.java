@@ -14,6 +14,10 @@ public enum ErrorCode {
     CONFLICT("CONFLICT", "요청 처리 중 충돌이 발생했습니다."),
     // 의존 시스템(Kafka 등) 장애로 지금은 처리할 수 없음 → 503. 클라이언트는 잠시 후 재시도해도 된다
     EVENT_PUBLISH_FAILED("EVENT_PUBLISH_FAILED", "일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도해주세요."),
+    // 분산락을 제한 시간 안에 못 잡음 (같은 자원에 요청이 몰렸거나 Redis 장애) → 503, 재시도 가능
+    LOCK_ACQUISITION_FAILED("LOCK_ACQUISITION_FAILED", "요청이 몰려 지금은 처리할 수 없습니다. 잠시 후 다시 시도해주세요."),
+    // 저장소(Redis·DB)에 연결하지 못하거나 응답이 없음 → 503, 재시도 가능
+    SERVICE_UNAVAILABLE("SERVICE_UNAVAILABLE", "일시적으로 서비스를 이용할 수 없습니다. 잠시 후 다시 시도해주세요."),
 
     // 사용자 관련
     USER_NOT_FOUND("USER_NOT_FOUND", "사용자를 찾을 수 없습니다."),

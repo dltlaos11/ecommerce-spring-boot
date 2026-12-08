@@ -20,4 +20,27 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(response.getBody().getError().getCode()).isEqualTo("EVENT_PUBLISH_FAILED");
     }
+
+    @Test
+    @DisplayName("분산락을 못 잡으면 503 - 경합이나 Redis 장애는 재시도할 수 있다")
+    void 분산락_획득_실패는_503() {
+        var response = handler.handleBusinessException(
+                new kr.hhplus.be.server.common.lock.DistributedLockException("분산락 획득 실패: [ecommerce:product:1]"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getBody().getError().getCode()).isEqualTo("LOCK_ACQUISITION_FAILED");
+    }
+
+    @Test
+    @DisplayName("Redis 명령 타임아웃·연결 실패는 500이 아니라 503 - 과거 Redis 장애 중 비동기 쿠폰 요청이 500이었다")
+    void 저장소_일시_장애는_503() {
+        var timeout = handler.handleDataStoreUnavailable(
+                new org.springframework.dao.QueryTimeoutException("Redis command timed out"));
+        var connection = handler.handleDataStoreUnavailable(
+                new org.springframework.data.redis.RedisConnectionFailureException("Unable to connect to Redis"));
+
+        assertThat(timeout.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(timeout.getBody().getError().getCode()).isEqualTo("SERVICE_UNAVAILABLE");
+        assertThat(connection.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    }
 }

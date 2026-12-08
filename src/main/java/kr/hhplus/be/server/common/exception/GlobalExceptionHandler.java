@@ -1,5 +1,8 @@
 package kr.hhplus.be.server.common.exception;
 
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -47,6 +50,23 @@ public class GlobalExceptionHandler {
 
         HttpStatus status = determineHttpStatus(e.getErrorCode());
         return ResponseEntity.status(status).body(response);
+    }
+
+    /**
+     * 저장소(Redis·DB) 일시 장애 → 503
+     *
+     * Spring이 저장소별 예외를 공통 계층으로 변환해 주므로 두 가지로 Redis와 DB를 함께 처리한다.
+     * - QueryTimeoutException: 명령·쿼리 타임아웃 (예: Lettuce "Redis command timed out")
+     * - DataAccessResourceFailureException: 연결 실패 (RedisConnectionFailureException, DB 커넥션 획득 실패 등)
+     * 과거에는 마지막의 Exception 처리기로 떨어져 500이 됐다(실측: Redis 중지 중 비동기 쿠폰 요청이 500).
+     * 서버 버그가 아니라 의존 시스템 장애라 클라이언트가 잠시 후 재시도할 수 있다.
+     */
+    @ExceptionHandler({ QueryTimeoutException.class, DataAccessResourceFailureException.class })
+    public ResponseEntity<CommonResponse<Void>> handleDataStoreUnavailable(DataAccessException e) {
+        log.error("🔌 저장소 일시 장애: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(CommonResponse.error(ErrorCode.SERVICE_UNAVAILABLE.getCode(),
+                        ErrorCode.SERVICE_UNAVAILABLE.getMessage()));
     }
 
     /**
@@ -161,7 +181,7 @@ public class GlobalExceptionHandler {
                 HttpStatus.TOO_MANY_REQUESTS;
 
             // 503 Service Unavailable (의존 시스템 일시 장애 - 재시도 가능)
-            case EVENT_PUBLISH_FAILED ->
+            case EVENT_PUBLISH_FAILED, LOCK_ACQUISITION_FAILED, SERVICE_UNAVAILABLE ->
                 HttpStatus.SERVICE_UNAVAILABLE;
 
             // 500 Internal Server Error

@@ -22,6 +22,14 @@ public class RedissonConfig {
 
     private final RedisProperties redisProperties;
 
+    // Redis가 응답하지 않을 때 락 요청이 빨리 실패하게 한다.
+    // 과거(타임아웃 3초, 재시도 3회, 간격 1.5초, 연결 10초)에는 Redis 장애 중 주문 하나가 락 획득 실패까지 34초 걸렸다
+    // (RedisOutageIntegrationTest). 그동안 Tomcat 스레드가 묶여, 장애가 길어지면 Redis와 무관한 API까지 응답을 못 한다.
+    // 정상 상태의 Redis 명령은 수 ms라 1초는 충분히 넉넉하다.
+    private static final int LOCK_COMMAND_TIMEOUT_MS = 1000;
+    private static final int LOCK_RETRY_ATTEMPTS = 1;
+    private static final int LOCK_RETRY_INTERVAL_MS = 500;
+
     @Bean
     public RedissonClient redissonClient() {
         Config config = new Config();
@@ -38,9 +46,9 @@ public class RedissonConfig {
                     .setSlaveConnectionPoolSize(16) // 슬레이브 커넥션 풀: 16개
                     .setMasterConnectionMinimumIdleSize(8) // 마스터 최소 유지: 8개
                     .setSlaveConnectionMinimumIdleSize(8) // 슬레이브 최소 유지: 8개
-                    .setTimeout(3000)
-                    .setRetryAttempts(3)
-                    .setRetryInterval(1500)
+                    .setTimeout(LOCK_COMMAND_TIMEOUT_MS)
+                    .setRetryAttempts(LOCK_RETRY_ATTEMPTS)
+                    .setRetryInterval(LOCK_RETRY_INTERVAL_MS)
                     .setCheckSlotsCoverage(false); // 불완전한 클러스터에서도 작동
 
             // 로컬 개발용 주소 변환 (app.redis.nat-map, Lettuce와 같은 표를 씀).
@@ -54,10 +62,10 @@ public class RedissonConfig {
                     .setAddress("redis://" + redisProperties.getHost() + ":" + redisProperties.getPort())
                     .setConnectionPoolSize(16) // 락용 커넥션 풀: 16개
                     .setConnectionMinimumIdleSize(8) // 최소 유지 커넥션: 8개
-                    .setTimeout(3000)
-                    .setRetryAttempts(3)
-                    .setRetryInterval(1500)
-                    .setConnectTimeout(10000);
+                    .setTimeout(LOCK_COMMAND_TIMEOUT_MS)
+                    .setRetryAttempts(LOCK_RETRY_ATTEMPTS)
+                    .setRetryInterval(LOCK_RETRY_INTERVAL_MS)
+                    .setConnectTimeout(LOCK_COMMAND_TIMEOUT_MS);
         }
 
         return Redisson.create(config);

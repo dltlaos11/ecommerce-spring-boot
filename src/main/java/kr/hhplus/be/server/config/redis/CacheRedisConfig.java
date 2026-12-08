@@ -7,6 +7,7 @@ import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.cache.transaction.TransactionAwareCacheManagerProxy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -22,6 +23,8 @@ import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.lettuce.core.ClientOptions;
+import io.lettuce.core.SocketOptions;
 import io.lettuce.core.cluster.ClusterClientOptions;
 import io.lettuce.core.cluster.ClusterTopologyRefreshOptions;
 import io.lettuce.core.internal.HostAndPort;
@@ -39,6 +42,8 @@ import io.lettuce.core.resource.MappingSocketAddressResolver;
 @Configuration
 @EnableCaching
 public class CacheRedisConfig {
+
+    private static final Duration CACHE_COMMAND_TIMEOUT = Duration.ofMillis(500);
 
     private final ObjectMapper objectMapper;
 
@@ -97,7 +102,12 @@ public class CacheRedisConfig {
                         setTestWhileIdle(true);
                     }
                 })
-                .commandTimeout(Duration.ofMillis(2000));
+                // 캐시는 성능 장치라 오래 기다리지 않는다. Redis가 응답하지 않으면 빨리 포기하고 DB로 간다
+                // (FailSafeCacheManager). 과거 2초일 때 장애 중 상품 조회 한 번에 4.4초(읽기·저장 각각 타임아웃)가 걸렸다.
+                .commandTimeout(CACHE_COMMAND_TIMEOUT);
+
+        // 연결 타임아웃도 같은 이유로 짧게 (Lettuce 기본 10초)
+        SocketOptions socketOptions = SocketOptions.builder().connectTimeout(CACHE_COMMAND_TIMEOUT).build();
 
         if (redisProperties.isClusterMode()) {
             // 클러스터 토폴로지 갱신: 장애로 레플리카가 승격돼도 새 마스터를 찾아가게 한다.
@@ -106,12 +116,15 @@ public class CacheRedisConfig {
             // - 주기적 갱신: 일정 간격으로 다시 읽음
             // - 적응형 갱신: 연결 실패·MOVED 리다이렉트 같은 신호가 오면 즉시 다시 읽음
             builder.clientOptions(ClusterClientOptions.builder()
+                    .socketOptions(socketOptions)
                     .topologyRefreshOptions(ClusterTopologyRefreshOptions.builder()
                             .enablePeriodicRefresh(Duration.ofSeconds(30))
                             .enableAllAdaptiveRefreshTriggers()
                             .adaptiveRefreshTriggersTimeout(Duration.ofSeconds(5))
                             .build())
                     .build());
+        } else {
+            builder.clientOptions(ClientOptions.builder().socketOptions(socketOptions).build());
         }
         LettucePoolingClientConfiguration poolConfig = builder.build();
 
@@ -165,12 +178,16 @@ public class CacheRedisConfig {
                         org.springframework.data.redis.serializer.RedisSerializationContext.SerializationPair
                                 .fromSerializer(jsonSerializer));
 
-        // transactionAware: 트랜잭션 안의 캐시 삭제·저장을 커밋 후로 미룬다(롤백되면 하지 않는다).
-        // 과거에는 재고 차감 트랜잭션 안에서 캐시를 바로 지워, 커밋 전에 들어온 조회가 차감 전 재고를
-        // DB에서 읽어 다시 캐시에 넣었다. 커밋 후에도 TTL 동안 틀린 재고가 나갔다(CacheEvictAfterCommitTest).
-        return RedisCacheManager.builder(cacheRedisConnectionFactory(lettuceClientResources()))
+        RedisCacheManager redisCacheManager = RedisCacheManager.builder(cacheRedisConnectionFactory(lettuceClientResources()))
                 .cacheDefaults(config)
-                .transactionAware()
                 .build();
+        redisCacheManager.afterPropertiesSet(); // 빈으로 노출하지 않으므로 초기화를 직접 호출
+
+        // 감싸는 순서: TransactionAware(FailSafe(Redis))
+        // - FailSafe: Redis 장애를 "캐시 없음"으로 흡수 (RedisOutageIntegrationTest)
+        // - TransactionAware: 트랜잭션 안의 캐시 삭제·저장을 커밋 후로 미룬다(롤백되면 하지 않는다).
+        //   과거에는 재고 차감 트랜잭션 안에서 캐시를 바로 지워, 커밋 전에 들어온 조회가 차감 전 재고를
+        //   DB에서 읽어 다시 캐시에 넣었다(CacheEvictAfterCommitTest). 커밋 후 삭제가 실패해도 안쪽 FailSafe가 흡수한다.
+        return new TransactionAwareCacheManagerProxy(new FailSafeCacheManager(redisCacheManager));
     }
 }

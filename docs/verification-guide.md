@@ -823,3 +823,29 @@ docker exec redis-7001 redis-cli -p 7001 cluster nodes    # 7006이 master로
 docker start redis-7002
 docker exec redis-7001 redis-cli -p 7001 cluster nodes
 ```
+
+---
+
+## Redis 장애 확인 (Phase 1 추가)
+
+loadtest 프로파일(단일 Redis `redis-loadtest`)로 앱을 띄운 상태에서 Redis만 내려 봅니다.
+
+```bash
+docker stop redis-loadtest
+curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" localhost:8081/api/v1/products/9            # 200 (DB에서 읽음)
+curl -s -XPOST localhost:8081/api/v1/orders -H 'Content-Type: application/json' \
+  -d '{"userId":1,"items":[{"productId":9,"quantity":1}]}' | jq -r .error.code              # LOCK_ACQUISITION_FAILED (503)
+curl -s -XPOST localhost:8081/api/coupons/async/issue -H 'Content-Type: application/json' \
+  -d '{"userId":1,"couponId":4}' | jq -r .error.code                                       # SERVICE_UNAVAILABLE (503)
+docker start redis-loadtest   # 몇 초 뒤 캐시·주문·쿠폰 모두 정상
+```
+
+| API | Redis 장애 중 기대 응답 |
+|---|---|
+| 상품 조회 | 200 (캐시 없이 DB) |
+| 잔액 조회 등 DB만 쓰는 API | 200 |
+| 주문·충전·동기 쿠폰 발급 | 503 `LOCK_ACQUISITION_FAILED` (분산락 없이 진행하지 않음) |
+| 비동기 쿠폰 요청·랭킹 | 503 `SERVICE_UNAVAILABLE` |
+
+자동 테스트: `RedisOutageIntegrationTest`(Redis 컨테이너 일시정지 → 조회·쓰기·주문·복구 확인)
+

@@ -71,10 +71,9 @@ public class ProductCacheService {
     @CacheEvict(value = {"products", "popular-products"}, key = "#productId", allEntries = false)
     public void evictProductCache(Long productId) {
         log.debug("상품 캐시 무효화: productId={}", productId);
-        
-        // 관련 캐시들도 함께 무효화
-        cacheRedisTemplate.delete(generateCacheKey("product", productId.toString()));
-        cacheRedisTemplate.delete("ecommerce::popular-products::top10");
+        // 실제 삭제는 @CacheEvict가 커밋 후에 한다(products::{id}).
+        // 과거에는 여기서 Redis를 직접 두 번 더 지웠다. 지우는 키가 실제 캐시 키가 아니었고(쓰이지 않는 키),
+        // 트랜잭션 안에서 바로 실행돼 Redis 장애 시 주문·재고 트랜잭션을 롤백시켰다.
     }
 
     /**

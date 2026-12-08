@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
+import org.redisson.client.RedisException;
 import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
@@ -46,6 +47,12 @@ public class DistributedLockService {
             Thread.currentThread().interrupt();
             log.error("분산락 획득 중 인터럽트 발생: {}", keys, e);
             return null;
+        } catch (RedisException e) {
+            // Redis 장애가 "응답 없음"이면 tryLock이 타임아웃 후 false를 주지만, "연결 끊김"을 Redisson이 이미 알면
+            // 즉시 예외를 던진다. 과거에는 이 예외가 그대로 새어 나가 500이 됐다(실측: 같은 장애 중 주문은 503, 충전은 500).
+            // 어느 쪽이든 "락을 못 잡음"이므로 같은 예외(503, 재시도 가능)로 맞춘다.
+            log.warn("분산락 획득 실패 (Redis 오류): {}, cause={}", keys, e.getMessage());
+            throw new DistributedLockException("분산락 획득 실패 (Redis 오류): " + keys, e);
         }
     }
 
