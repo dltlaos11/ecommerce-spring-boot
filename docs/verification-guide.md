@@ -130,8 +130,8 @@ Swagger는 8개 그룹으로 나뉩니다:
 | 랭킹 | DELETE | `/api/ranking/admin/clear?date=yyyy-MM-dd` | 랭킹 초기화 (관리자) |
 | 모니터링 | GET | `/api/monitoring/redis/stats` | 키 패턴별 개수 |
 | 모니터링 | GET | `/api/monitoring/redis/locks` | 활성 분산락 |
-| 모니터링 | GET | `/api/monitoring/cache/metrics` | 캐시 히트율 |
-| 모니터링 | GET | `/api/monitoring/performance/summary` | 캐시+Redis+락 요약 |
+| 모니터링 | GET | `/api/monitoring/redis/status` | Redis 연결, 상품 캐시 키 수, 활성 락 수 (SCAN) |
+| 모니터링 | GET | `/api/monitoring/locks/status` | 활성 분산락 (SCAN) |
 
 ### 시드 데이터 (앱 기동 시 생성)
 
@@ -334,7 +334,7 @@ curl -s -X POST "$B/api/coupons/async/issue" \
 | 용도 | 키 형식 | 자료구조 | 만든 주체 |
 |---|---|---|---|
 | **분산락** | `ecommerce:coupon:issue:{couponId}`<br>`ecommerce:user:{userId}` (충전·주문)<br>`ecommerce:product:{productId}` (주문, 상품마다) | Hash (Redisson 내부) | Redisson |
-| **캐시** | `products::{id}`, `popular-products::top10` | String (JSON) | Spring Cache |
+| **캐시** | `products::{id}` | String (JSON) | Spring Cache |
 | **쿠폰 재고/중복** | `coupon:stock:{couponId}`<br>`coupon:issued:{couponId}`<br>`coupon:request:{requestId}` | String / Set / String | `RedisCouponService` |
 | **랭킹** | `ranking:{product}:daily:{yyyy-MM-dd}`<br>`ranking:{product}:3days:...` | Sorted Set | `ProductRankingService` |
 
@@ -349,15 +349,13 @@ curl -s "$B/api/monitoring/redis/stats" | jq
 # 활성 분산락 (락은 수백 ms만 유지되므로 동시 요청 중에 호출해야 잡힘)
 curl -s "$B/api/monitoring/redis/locks" | jq
 
-# 캐시 히트율
-curl -s "$B/api/monitoring/cache/metrics" | jq
-
-# 캐시 + Redis 상태 + 락 요약
-curl -s "$B/api/monitoring/performance/summary" | jq
+# Redis 연결 + 상품 캐시 키 수 + 활성 락 수 (SCAN)
+curl -s "$B/api/monitoring/redis/status" | jq
 ```
 
-> `/api/monitoring/redis/*`는 `KEYS`(O(N), 전체 순회)를,
-> `/api/monitoring/cache|locks|performance/*`는 `SCAN`을 사용합니다. 키가 많을 때는 후자를 쓰세요.
+> `/api/monitoring/redis/stats|locks|cache`는 `KEYS`(O(N), 전체 순회)를,
+> `/api/monitoring/redis/status`, `/api/monitoring/locks/status`는 `SCAN`을 사용합니다. 키가 많을 때는 후자를 쓰세요.
+> 과거의 캐시 히트율 API(`/cache/metrics`, `/performance/summary`)는 기록하는 코드가 없어 항상 비어 있어서 제거했습니다.
 
 ### 3-3. 기본 명령
 

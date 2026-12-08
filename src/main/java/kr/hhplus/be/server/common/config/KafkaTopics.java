@@ -53,18 +53,5 @@ public final class KafkaTopics {
     public static final String COUPON_ISSUE_DLT = COUPON_ISSUE + DLT_SUFFIX;
     public static final String ORDER_COMPLETED_DLT = ORDER_COMPLETED + DLT_SUFFIX;
 
-    /**
-     * Consumer Group 이름들
-     */
-    public static final class ConsumerGroups {
-
-        private ConsumerGroups() {
-            // 인스턴스 생성 방지
-        }
-
-        public static final String DATA_PLATFORM_CONSUMER_GROUP = "data-platform-consumer-group";
-        public static final String COUPON_ISSUE_CONSUMER_GROUP = "coupon-issue-consumer-group";
-        public static final String ORDER_ANALYTICS_GROUP = "order-analytics-group";
-        public static final String NOTIFICATION_GROUP = "notification-group";
-    }
+    // 컨슈머 그룹 이름은 application-*.yml의 kafka.consumer-groups.*에서 읽는다 (과거 이 클래스의 상수는 쓰이지 않아 제거)
 }

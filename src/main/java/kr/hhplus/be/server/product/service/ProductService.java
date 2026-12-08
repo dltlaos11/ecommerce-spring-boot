@@ -112,61 +112,6 @@ public class ProductService {
         productCacheService.evictProductCache(productId);
     }
 
-    public void reduceStockWithValidation(Long productId, int quantity) {
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ProductNotFoundException(ErrorCode.PRODUCT_NOT_FOUND));
-
-        if (!product.hasEnoughStock(quantity)) {
-            log.warn("재고 부족: 상품 '{}', 요청 {}, 현재 {}",
-                    product.getName(), quantity, product.getStockQuantity());
-            throw new kr.hhplus.be.server.product.exception.InsufficientStockException(
-                    ErrorCode.INSUFFICIENT_STOCK,
-                    String.format("재고 부족: 상품 '%s', 요청 %d, 현재 %d",
-                            product.getName(), quantity, product.getStockQuantity()));
-        }
-
-        product.reduceStock(quantity);
-        productRepository.save(product);
-
-        // 재고 변경 시 캐시 무효화
-        productCacheService.evictProductCache(productId);
-    }
-
-    public void restoreStock(Long productId, int quantity) {
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ProductNotFoundException(ErrorCode.PRODUCT_NOT_FOUND));
-
-        product.restoreStock(quantity);
-        productRepository.save(product);
-
-        // 재고 복원 시 캐시 무효화
-        productCacheService.evictProductCache(productId);
-    }
-
-    public ProductResponse createProduct(String name, BigDecimal price, Integer stockQuantity) {
-        Product product = new Product(name, price, stockQuantity);
-        Product savedProduct = productRepository.save(product);
-
-        return convertToResponse(savedProduct);
-    }
-
-    public ProductResponse updateProduct(Long productId, String name, BigDecimal price) {
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ProductNotFoundException(ErrorCode.PRODUCT_NOT_FOUND));
-
-        product.updateProductInfo(name, price);
-        Product savedProduct = productRepository.save(product);
-
-        return convertToResponse(savedProduct);
-    }
-
-    public void deleteProduct(Long productId) {
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new ProductNotFoundException(ErrorCode.PRODUCT_NOT_FOUND));
-
-        productRepository.delete(product);
-    }
-
     private ProductResponse convertToResponse(Product product) {
         return new ProductResponse(
                 product.getId(),

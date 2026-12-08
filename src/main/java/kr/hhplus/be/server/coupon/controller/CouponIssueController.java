@@ -7,7 +7,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueRequest;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueResponse;
-import kr.hhplus.be.server.coupon.dto.SystemStatusResponse;
 import kr.hhplus.be.server.coupon.dto.CouponStockResponse;
 import kr.hhplus.be.server.coupon.service.RedisCouponService;
 import lombok.RequiredArgsConstructor;
@@ -120,30 +119,6 @@ public class CouponIssueController {
         }
     }
     
-    @GetMapping("/system/status")
-    @Operation(summary = "발급 시스템 상태 조회", description = """
-            Redis 대기열 크기를 반환합니다. 조회 실패 시에도 200으로 응답하며 상태 필드에 오류를 담습니다.
-
-            참고: 현재 발급 경로는 Kafka 기반이므로 이 대기열(ZSet)은 사용되지 않아 항상 0입니다.
-            Consumer 적체를 보려면 Kafka Consumer LAG을 확인하세요.
-            """)
-    public CommonResponse<SystemStatusResponse> getSystemStatus() {
-        
-        try {
-            Long queueSize = redisCouponService.getQueueSize();
-            SystemStatusResponse status = SystemStatusResponse.ok(queueSize);
-            
-            log.debug("📊 시스템 상태 조회: queueSize={}", queueSize);
-            
-            return CommonResponse.success(status);
-            
-        } catch (Exception e) {
-            log.error("❌ 시스템 상태 조회 실패", e);
-            SystemStatusResponse status = SystemStatusResponse.error(e.getMessage());
-            
-            return CommonResponse.success(status);
-        }
-    }
     
     @GetMapping("/{couponId}/stock")
     @Operation(summary = "Redis 쿠폰 재고 조회", description = """

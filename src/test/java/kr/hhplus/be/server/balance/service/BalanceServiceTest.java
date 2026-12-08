@@ -223,33 +223,6 @@ class BalanceServiceTest {
         }
 
         @Test
-        @DisplayName("잔액 환불 성공 - 결제 실패 시 잔액이 정상적으로 복구된다")
-        void 잔액환불_성공() {
-                // Given
-                Long userId = 1L;
-                BigDecimal refundAmount = new BigDecimal("15000.00");
-                String orderId = "ORD-12345";
-                UserBalance userBalance = createTestUserBalance(userId, "30000.00");
-                UserBalance savedBalance = createTestUserBalance(userId, "45000.00");
-
-                when(userBalanceRepository.findByUserId(userId))
-                                .thenReturn(Optional.of(userBalance));
-                when(userBalanceRepository.save(any(UserBalance.class)))
-                                .thenReturn(savedBalance);
-                when(balanceHistoryRepository.save(any(BalanceHistory.class)))
-                                .thenReturn(mock(BalanceHistory.class));
-
-                // When
-                balanceService.refundBalance(userId, refundAmount, orderId);
-
-                // Then: 도메인 객체의 상태 변경 확인
-                assertThat(userBalance.getBalance()).isEqualByComparingTo(new BigDecimal("45000.00"));
-
-                verify(userBalanceRepository).save(userBalance);
-                verify(balanceHistoryRepository).save(any(BalanceHistory.class));
-        }
-
-        @Test
         @DisplayName("잔액 충분 여부 확인 성공 - 충분한 잔액이 있을 때 true를 반환한다")
         void 잔액충분여부확인_성공_충분한잔액() {
                 // Given
@@ -329,29 +302,6 @@ class BalanceServiceTest {
                 verify(balanceHistoryRepository).findRecentHistoriesByUserId(userId, limit);
         }
 
-        @Test
-        @DisplayName("특정 유형 잔액 이력 조회 성공 - 충전 이력만 조회한다")
-        void 특정유형이력조회_성공() {
-                // Given
-                Long userId = 1L;
-                BalanceHistory.TransactionType type = BalanceHistory.TransactionType.CHARGE;
-                List<BalanceHistory> mockHistories = List.of(
-                                createTestBalanceHistory(userId, type, "30000.00"),
-                                createTestBalanceHistory(userId, type, "20000.00"));
-
-                when(balanceHistoryRepository.findByUserIdAndTransactionType(userId, type))
-                                .thenReturn(mockHistories);
-
-                // When
-                var histories = balanceService.getBalanceHistoriesByType(userId, type);
-
-                // Then
-                assertThat(histories).hasSize(2);
-                assertThat(histories).allMatch(h -> h.transactionType().equals("CHARGE"));
-
-                verify(balanceHistoryRepository).findByUserIdAndTransactionType(userId, type);
-        }
-
         /**
          * 테스트용 UserBalance 객체 생성 헬퍼 메서드 - 수정된 버전
          */
@@ -384,37 +334,6 @@ class BalanceServiceTest {
         }
 
 
-
-        @Test
-        @DisplayName("동시성 제어 충전 성공 - chargeBalanceWithConcurrencyControl 메서드 테스트")
-        void 동시성_제어_충전_성공() {
-                // Given
-                Long userId = 1L;
-                BigDecimal chargeAmount = new BigDecimal("40000.00");
-                UserBalance userBalance = createTestUserBalance(userId, "10000.00");
-                UserBalance savedBalance = createTestUserBalance(userId, "50000.00");
-
-                when(userBalanceRepository.findByUserId(userId))
-                                .thenReturn(Optional.of(userBalance));
-                when(userBalanceRepository.save(any(UserBalance.class)))
-                                .thenReturn(savedBalance);
-                when(balanceHistoryRepository.save(any(BalanceHistory.class)))
-                                .thenReturn(mock(BalanceHistory.class));
-
-                // When
-                ChargeBalanceResponse response = balanceService.chargeBalanceWithConcurrencyControl(userId, chargeAmount);
-
-                // Then
-                assertThat(response).isNotNull();
-                assertThat(response.userId()).isEqualTo(userId);
-                assertThat(response.previousBalance()).isEqualByComparingTo(new BigDecimal("10000.00"));
-                assertThat(response.currentBalance()).isEqualByComparingTo(new BigDecimal("50000.00"));
-                assertThat(response.transactionId()).isNotNull();
-
-                verify(userBalanceRepository).findByUserId(userId);
-                verify(userBalanceRepository).save(any(UserBalance.class));
-                verify(balanceHistoryRepository).save(any(BalanceHistory.class));
-        }
 
 
         /**

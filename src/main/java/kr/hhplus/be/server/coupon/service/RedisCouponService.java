@@ -16,7 +16,6 @@ import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueRequest;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueResponse;
 import kr.hhplus.be.server.coupon.event.CouponIssueEvent;
-import kr.hhplus.be.server.coupon.event.CouponIssueRequestEvent;
 import kr.hhplus.be.server.coupon.exception.CouponAlreadyIssuedException;
 import kr.hhplus.be.server.coupon.exception.CouponExhaustedException;
 import kr.hhplus.be.server.coupon.exception.CouponNotFoundException;
@@ -30,8 +29,8 @@ import lombok.extern.slf4j.Slf4j;
  * 핵심 구현 방식:
  * 1. Redis Set을 활용한 중복 발급 방지 (O(1) 검증)
  * 2. Redis String을 활용한 재고 관리 (원자성 보장)
- * 3. Redis Sorted Set을 활용한 비동기 처리 큐
- * 4. UUID 기반 요청 상태 추적
+ * 3. UUID 기반 요청 상태 추적
+ * (과거의 Redis Sorted Set 대기열 + 워커 경로는 Kafka로 바뀐 뒤 쓰이지 않아 제거)
  */
 @Slf4j
 @Service
@@ -48,7 +47,6 @@ public class RedisCouponService {
     // Redis 키 패턴
     private static final String COUPON_ISSUED_KEY = "coupon:issued:"; // + couponId
     private static final String COUPON_STOCK_KEY = "coupon:stock:"; // + couponId
-    private static final String COUPON_QUEUE_KEY = "coupon:queue:processing";
     private static final String REQUEST_STATUS_KEY = "coupon:request:"; // + requestId
 
     // Redis 타입 변환 유틸리티
@@ -273,24 +271,6 @@ public class RedisCouponService {
     }
 
     /**
-     * 비동기 처리 큐에 요청 추가
-     */
-    private void addToProcessingQueue(CouponIssueRequestEvent event) {
-        try {
-            String eventJson = objectMapper.writeValueAsString(event);
-            double score = System.currentTimeMillis(); // 타임스탬프 기반 순서 보장
-
-            redisTemplate.opsForZSet().add(COUPON_QUEUE_KEY, eventJson, score);
-
-            log.debug("📤 처리 큐 추가: requestId={}, score={}", event.getRequestId(), score);
-
-        } catch (JsonProcessingException e) {
-            log.error("이벤트 직렬화 실패: {}", event, e);
-            throw new RuntimeException("요청 처리 중 오류가 발생했습니다.");
-        }
-    }
-
-    /**
      * 요청 상태 저장
      */
     private void saveRequestStatus(String requestId, AsyncCouponIssueResponse response) {
@@ -352,13 +332,6 @@ public class RedisCouponService {
         redisTemplate.opsForValue().increment(COUPON_STOCK_KEY + couponId);
         log.warn("↩️ 쿠폰 발급 보상 완료 - 발급 기록 삭제, 재고 +1: couponId={}, userId={}", couponId, userId);
         return true;
-    }
-
-    /**
-     * 처리 큐 크기 조회 (모니터링용)
-     */
-    public Long getQueueSize() {
-        return redisTemplate.opsForZSet().zCard(COUPON_QUEUE_KEY);
     }
 
     /**

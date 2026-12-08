@@ -105,19 +105,6 @@ public class Coupon {
     // 비즈니스 로직 (기존 Domain 로직 그대로)
 
     /**
-     * 쿠폰 발급 가능 여부 확인
-     */
-    public void validateIssuable() {
-        if (isExpired()) {
-            throw new CouponExpiredException(ErrorCode.COUPON_EXPIRED);
-        }
-
-        if (isExhausted()) {
-            throw new CouponExhaustedException(ErrorCode.COUPON_EXHAUSTED);
-        }
-    }
-
-    /**
      * 쿠폰 사용 가능 여부 확인
      */
     public void validateUsable(BigDecimal orderAmount) {
@@ -158,21 +145,6 @@ public class Coupon {
         }
 
         return discountAmount;
-    }
-
-    /**
-     * 쿠폰 발급 처리 (발급 수량 증가)
-     */
-    public void issue() {
-        validateIssuable();
-        this.issuedQuantity++;
-    }
-
-    /**
-     * 검증 없이 수량만 증가 (분산락에서 이미 검증 완료한 경우)
-     */
-    public void issueWithoutValidation() {
-        this.issuedQuantity++;
     }
 
     /**

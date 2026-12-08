@@ -83,7 +83,6 @@ public class RedisMonitoringController {
             Spring Cache가 적재한 캐시 키 개수를 반환합니다.
 
             - `products::{id}` — 상품 상세 캐시 (`@Cacheable(value = "products")`)
-            - `popular-products::top10` — 인기 상품 캐시
 
             상품 상세를 한 번도 조회하지 않았다면 0입니다. `GET /api/v1/products/{id}` 호출 후 확인하세요.
             """)
@@ -92,12 +91,7 @@ public class RedisMonitoringController {
         
         // 상품 캐시 통계
         Set<String> productCacheKeys = cacheRedisTemplate.keys("products::*");
-        Set<String> popularProductsKeys = cacheRedisTemplate.keys("popular-products::*");
-        Set<String> manualCacheKeys = cacheRedisTemplate.keys("ecommerce::product::*");
-        
         result.put("productCacheCount", productCacheKeys != null ? productCacheKeys.size() : 0);
-        result.put("popularProductsCacheCount", popularProductsKeys != null ? popularProductsKeys.size() : 0);
-        result.put("manualCacheCount", manualCacheKeys != null ? manualCacheKeys.size() : 0);
         result.put("timestamp", LocalDateTime.now());
         
         return result;
@@ -110,7 +104,7 @@ public class RedisMonitoringController {
     @Operation(summary = "키 패턴별 통계", description = """
             주요 키 패턴별 개수를 한 번에 반환합니다. 어떤 기능이 Redis를 쓰고 있는지 파악하는 용도입니다.
 
-            캐시(`products::*`), 락(`ecommerce:*`), 쿠폰(`coupon:*`), 랭킹(`ranking:*`), 메트릭(`ecommerce:metrics:*`)
+            캐시(`products::*`), 락(`ecommerce:*`), 쿠폰(`coupon:*`), 랭킹(`ranking:*`), 데이터 플랫폼 전송 기록(`dataplatform:sent:*`)
             """)
     public Map<String, Object> getRedisStats() {
         Map<String, Object> result = new HashMap<>();
@@ -121,13 +115,12 @@ public class RedisMonitoringController {
         // 실제로 앱이 사용하는 키 패턴 (과거 존재하지 않는 패턴을 스캔해 항상 0이 나왔다)
         String[] patterns = {
             "products::*", // 상품 상세 캐시
-            "popular-products::*", // 인기 상품 캐시
             "coupon:stock:*", // 비동기 쿠폰 재고
             "coupon:issued:*", // 비동기 쿠폰 중복방지 Set
             "coupon:request:*", // 비동기 발급 요청 상태
             "ranking:{product}:*", // 상품 랭킹 ZSet
             "ecommerce:*", // 분산락
-            "ecommerce:metrics:*" // 캐시 히트/미스 메트릭
+            "dataplatform:sent:*" // 데이터 플랫폼 전송 기록 (멱등성)
         };
         
         for (String pattern : patterns) {

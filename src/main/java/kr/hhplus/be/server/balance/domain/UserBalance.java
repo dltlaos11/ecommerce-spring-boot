@@ -111,23 +111,6 @@ public class UserBalance {
         return this.balance.compareTo(amount) >= 0;
     }
 
-    /**
-     * 잔액 복구 (결제 실패 시)
-     */
-    public void refund(BigDecimal amount) {
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("복구 금액은 0보다 커야 합니다.");
-        }
-
-        BigDecimal newBalance = this.balance.add(amount);
-
-        if (newBalance.compareTo(MAX_BALANCE_LIMIT) > 0) {
-            this.balance = MAX_BALANCE_LIMIT;
-        } else {
-            this.balance = newBalance;
-        }
-    }
-
     // ======================== JPA를 위한 setter (package-private)
     // ========================
 

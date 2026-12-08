@@ -1,23 +1,25 @@
 package kr.hhplus.be.server.product.cache;
 
+import java.util.Optional;
+
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.stereotype.Service;
+
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
-import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.stereotype.Service;
-
-import java.time.Duration;
-import java.util.List;
-import java.util.Optional;
-import java.util.Random;
 
 /**
- * 상품 캐시 서비스 - Cache-Aside Pattern 구현
- * TTL 랜덤화를 통한 Cache Stampede 방지
+ * 상품 캐시 서비스 - Look-Aside(Cache-Aside)
+ *
+ * 캐시 키: products::{productId}, TTL은 CacheRedisConfig 기본값.
+ * 캐시 매니저가 transactionAware라 트랜잭션 안의 저장·삭제는 커밋 후에 일어나고,
+ * Redis 장애는 FailSafeCacheManager가 "캐시 없음"으로 흡수한다.
+ *
+ * 과거에는 쓰이지 않는 기능이 함께 있었다: 인기 상품 캐시(popular-products, 호출처 없음), 수동 캐시 저장과 TTL 랜덤화,
+ * 캐시 스탬피드 방지 조회, 전체 캐시 삭제. 모두 호출하는 곳이 없어 제거했다.
  */
 @Service
 @RequiredArgsConstructor
@@ -25,15 +27,7 @@ import java.util.Random;
 public class ProductCacheService {
 
     private final ProductRepository productRepository;
-    
-    @Qualifier("cacheRedisTemplate")
-    private final RedisTemplate<String, Object> cacheRedisTemplate;
-    
-    private final Random random = new Random();
 
-    /**
-     * 상품 조회 - Spring Cache 어노테이션 활용
-     */
     @Cacheable(value = "products", key = "#productId")
     public Optional<Product> findProductById(Long productId) {
         log.debug("캐시 미스 - DB에서 상품 조회: productId={}", productId);
@@ -41,111 +35,10 @@ public class ProductCacheService {
     }
 
     /**
-     * 상품 목록 조회 - 인기 상품 캐싱
+     * 재고 등 상품 정보가 바뀌면 캐시를 지운다 (커밋 후 실행).
      */
-    @Cacheable(value = "popular-products", key = "'top10'", unless = "#result == null || #result.isEmpty()")
-    public List<Product> getPopularProducts() {
-        log.debug("캐시 미스 - DB에서 인기 상품 조회");
-        // 실제로는 조회수나 판매량 기준으로 정렬해야 하지만, 여기서는 단순히 전체 조회
-        return productRepository.findAll().stream().limit(10).toList();
-    }
-
-    /**
-     * 수동 캐시 설정 - TTL 랜덤화 적용
-     */
-    public void cacheProductManually(Long productId, Product product) {
-        String key = generateCacheKey("product", productId.toString());
-        
-        // TTL 랜덤화: 기본 30분 + 0~10분 랜덤
-        Duration baseTtl = Duration.ofMinutes(30);
-        long randomSeconds = random.nextInt(600); // 0~10분
-        Duration finalTtl = baseTtl.plusSeconds(randomSeconds);
-        
-        cacheRedisTemplate.opsForValue().set(key, product, finalTtl);
-        log.debug("상품 수동 캐시 설정: productId={}, ttl={}초", productId, finalTtl.getSeconds());
-    }
-
-    /**
-     * 상품 업데이트 시 캐시 무효화
-     */
-    @CacheEvict(value = {"products", "popular-products"}, key = "#productId", allEntries = false)
+    @CacheEvict(value = "products", key = "#productId")
     public void evictProductCache(Long productId) {
         log.debug("상품 캐시 무효화: productId={}", productId);
-        // 실제 삭제는 @CacheEvict가 커밋 후에 한다(products::{id}).
-        // 과거에는 여기서 Redis를 직접 두 번 더 지웠다. 지우는 키가 실제 캐시 키가 아니었고(쓰이지 않는 키),
-        // 트랜잭션 안에서 바로 실행돼 Redis 장애 시 주문·재고 트랜잭션을 롤백시켰다.
-    }
-
-    /**
-     * 전체 상품 캐시 무효화 (대량 업데이트 시)
-     */
-    @CacheEvict(value = {"products", "popular-products"}, allEntries = true)
-    public void evictAllProductCache() {
-        log.info("전체 상품 캐시 무효화");
-    }
-
-    /**
-     * Cache Stampede 방지를 위한 분산락 적용 조회
-     */
-    public Optional<Product> findProductByIdWithStampedeProtection(Long productId) {
-        String cacheKey = generateCacheKey("product", productId.toString());
-        String lockKey = "lock:product:" + productId;
-
-        Product cached = (Product) cacheRedisTemplate.opsForValue().get(cacheKey);
-        if (cached != null) {
-            log.debug("캐시 히트: productId={}", productId);
-            return Optional.of(cached);
-        }
-
-        // 분산락으로 한 번에 하나의 요청만 DB 조회
-        Boolean lockAcquired = cacheRedisTemplate.opsForValue()
-                .setIfAbsent(lockKey, "1", Duration.ofSeconds(5));
-
-        if (Boolean.TRUE.equals(lockAcquired)) {
-            try {
-                // Double-check: 다른 스레드가 이미 캐시했을 수 있음
-                cached = (Product) cacheRedisTemplate.opsForValue().get(cacheKey);
-                if (cached != null) {
-                    return Optional.of(cached);
-                }
-
-                // DB 조회 및 캐시 설정
-                Optional<Product> product = productRepository.findById(productId);
-                if (product.isPresent()) {
-                    cacheProductManually(productId, product.get());
-                }
-                return product;
-            } finally {
-                cacheRedisTemplate.delete(lockKey);
-            }
-        } else {
-            // 락 획득 실패 시 백오프 후 재시도
-            return retryWithBackoff(productId, 3);
-        }
-    }
-
-    private Optional<Product> retryWithBackoff(Long productId, int maxRetries) {
-        String cacheKey = generateCacheKey("product", productId.toString());
-        
-        for (int i = 0; i < maxRetries; i++) {
-            try {
-                Thread.sleep(100 * (i + 1)); // 백오프: 100ms, 200ms, 300ms
-                Product cached = (Product) cacheRedisTemplate.opsForValue().get(cacheKey);
-                if (cached != null) {
-                    return Optional.of(cached);
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        
-        // 최종적으로 DB에서 직접 조회 (캐시 없이)
-        log.warn("캐시 스탬피드 백오프 실패, DB 직접 조회: productId={}", productId);
-        return productRepository.findById(productId);
-    }
-
-    private String generateCacheKey(String prefix, String suffix) {
-        return "ecommerce::" + prefix + "::" + suffix;
     }
 }

@@ -108,21 +108,6 @@ public class BalanceService {
                 log.debug("💳 잔액 차감 완료: userId = {}, 차감 후 잔액 = {}", userId, deductedBalance.getBalance());
         }
 
-        public void refundBalance(Long userId, BigDecimal amount, String orderId) {
-                UserBalance userBalance = userBalanceRepository.findByUserId(userId)
-                                .orElseThrow(() -> {
-                                        log.error("잔액 환불 실패 - 사용자 잔액 없음: userId = {}", userId);
-                                        return new IllegalArgumentException("사용자 잔액을 찾을 수 없습니다.");
-                                });
-
-                userBalance.refund(amount);
-                UserBalance savedBalance = userBalanceRepository.save(userBalance);
-
-                BalanceHistory history = BalanceHistory.createRefundHistory(
-                                userId, amount, savedBalance.getBalance(), orderId);
-                balanceHistoryRepository.save(history);
-        }
-
         public boolean hasEnoughBalance(Long userId, BigDecimal amount) {
                 UserBalance userBalance = userBalanceRepository.findByUserId(userId)
                                 .orElse(new UserBalance(userId));
@@ -137,44 +122,6 @@ public class BalanceService {
                 return histories.stream()
                                 .map(this::convertToHistoryResponse)
                                 .toList();
-        }
-
-        public List<BalanceHistoryResponse> getBalanceHistoriesByType(Long userId,
-                        BalanceHistory.TransactionType transactionType) {
-                List<BalanceHistory> histories = balanceHistoryRepository
-                                .findByUserIdAndTransactionType(userId, transactionType);
-
-                return histories.stream()
-                                .map(this::convertToHistoryResponse)
-                                .toList();
-        }
-
-        /**
-         * 동시성 안전한 잔액 충전 (분산락 기반)
-         */
-        public ChargeBalanceResponse chargeBalanceWithConcurrencyControl(Long userId, BigDecimal amount) {
-                log.info("🔒 동시성 제어 잔액 충전: userId = {}, amount = {}", userId, amount);
-
-                // 분산락 환경에서는 일반 조회 사용 (동시성은 분산락이 보장)
-                UserBalance userBalance = userBalanceRepository.findByUserId(userId)
-                                .orElseGet(() -> createNewUserBalance(userId));
-
-                BigDecimal previousBalance = userBalance.getBalance();
-                userBalance.charge(amount);
-
-                String transactionId = generateTransactionId("CHARGE");
-                UserBalance savedBalance = userBalanceRepository.save(userBalance);
-
-                BalanceHistory history = BalanceHistory.createChargeHistory(
-                                userId, amount, savedBalance.getBalance(), transactionId);
-                balanceHistoryRepository.save(history);
-
-                log.info("✅ 동시성 제어 잔액 충전 완료: userId = {}, 최종잔액 = {}",
-                                userId, savedBalance.getBalance());
-
-                return new ChargeBalanceResponse(
-                                userId, previousBalance, amount, savedBalance.getBalance(),
-                                transactionId);
         }
 
         /**

@@ -285,7 +285,7 @@ check "남은 분산락 없음" "$(rcli --scan --pattern 'ecommerce:user:*' | wc
 # -----------------------------------------------------------------------------
 section "10. 조회 / 모니터링 API"
 for p in /api/ranking/products/daily /api/ranking/products/weekly /api/ranking/products/2/rank \
-         /api/v1/coupons/available /api/coupons/async/1/stock /api/coupons/async/system/status \
+         /api/v1/coupons/available /api/coupons/async/1/stock /api/monitoring/redis/status \
          /api/monitoring/redis/stats /api/monitoring/redis/locks /api/monitoring/redis/cache \
          /api/v1/users/$U/balance/history; do
   check "GET $p" "$(code GET "$p")" "200"

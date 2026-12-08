@@ -114,17 +114,6 @@ public class BalanceHistory {
                 orderId);
     }
 
-    public static BalanceHistory createRefundHistory(Long userId, BigDecimal amount,
-            BigDecimal balanceAfter, String orderId) {
-        return new BalanceHistory(
-                userId,
-                TransactionType.REFUND,
-                amount,
-                balanceAfter,
-                "주문 환불: " + amount + "원 (주문번호: " + orderId + ")",
-                orderId);
-    }
-
     // ======================== 비즈니스 로직 ========================
 
     public String getTransactionTypeName() {

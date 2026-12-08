@@ -72,11 +72,4 @@ public class DistributedLockService {
             log.error("분산락 해제 중 오류 발생: {}", keys, e);
         }
     }
-
-    /**
-     * 락 상태 확인
-     */
-    public boolean isLocked(String key) {
-        return redissonClient.getLock(key).isLocked();
-    }
 }

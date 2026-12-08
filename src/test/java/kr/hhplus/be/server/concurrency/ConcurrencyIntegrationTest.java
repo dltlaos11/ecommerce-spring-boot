@@ -44,6 +44,12 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
     private CouponService couponService;
 
     @Autowired
+    private kr.hhplus.be.server.product.repository.ProductRepository productRepository;
+
+    @Autowired
+    private kr.hhplus.be.server.coupon.repository.CouponRepository couponRepository;
+
+    @Autowired
     private kr.hhplus.be.server.coupon.application.IssueCouponUseCase issueCouponUseCase;
 
     @Autowired
@@ -164,22 +170,24 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
     private void setupTestData() {
         try {
             // 상품 데이터 확인 및 생성
+            // 테스트 데이터는 저장소로 직접 만든다 (서비스의 생성 메서드는 운영 코드에서 쓰이지 않아 제거됨)
             List<ProductResponse> products = productService.getAllProducts();
             if (products.isEmpty()) {
-                productService.createProduct("동시성 테스트 상품", new BigDecimal("10000"), 20);
+                productRepository.save(new kr.hhplus.be.server.product.domain.Product(
+                        "동시성 테스트 상품", new BigDecimal("10000"), 20));
             }
 
             // 쿠폰 데이터 확인 및 생성
             List<AvailableCouponResponse> coupons = couponService.getAvailableCoupons();
             if (coupons.isEmpty()) {
-                couponService.createCoupon(
+                couponRepository.save(new kr.hhplus.be.server.coupon.domain.Coupon(
                         "동시성 테스트 쿠폰",
                         kr.hhplus.be.server.coupon.domain.Coupon.DiscountType.FIXED,
                         new BigDecimal("5000"),
                         10,
                         new BigDecimal("5000"),
                         new BigDecimal("10000"),
-                        java.time.LocalDateTime.now().plusDays(30));
+                        java.time.LocalDateTime.now().plusDays(30)));
             }
         } catch (Exception e) {
             throw new RuntimeException("테스트 데이터 설정 실패", e);

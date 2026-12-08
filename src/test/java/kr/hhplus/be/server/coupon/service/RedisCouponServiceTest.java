@@ -313,23 +313,6 @@ class RedisCouponServiceTest {
     }
 
     @Test
-    @DisplayName("큐 크기 조회가 정상 동작한다")
-    void getQueueSize_ShouldReturnCorrectSize() {
-        // Given
-        when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
-
-        Long expectedSize = 5L;
-        when(zSetOperations.zCard("coupon:queue:processing")).thenReturn(expectedSize);
-
-        // When
-        Long queueSize = redisCouponService.getQueueSize();
-
-        // Then
-        assertThat(queueSize).isEqualTo(expectedSize);
-        verify(zSetOperations).zCard("coupon:queue:processing");
-    }
-
-    @Test
     @DisplayName("현재 재고 조회가 정상 동작한다")
     void getCurrentStock_ShouldReturnCorrectStock() {
         // Given

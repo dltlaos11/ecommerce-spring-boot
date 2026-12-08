@@ -138,46 +138,6 @@ public class CouponService {
         }
 
         /**
-         * 선착순 쿠폰 발급 (분산락 기반)
-         */
-        public IssuedCouponResponse issueFirstComeCoupon(Long couponId, Long userId) {
-                try {
-                        Coupon coupon = couponRepository.findById(couponId)
-                                        .orElseThrow(() -> new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
-
-                        if (coupon.isExhausted()) {
-                                log.warn("선착순 쿠폰 소진: couponId = {}, 발급량 = {}/{}",
-                                                couponId, coupon.getIssuedQuantity(), coupon.getTotalQuantity());
-                                throw new kr.hhplus.be.server.coupon.exception.CouponExhaustedException(
-                                                ErrorCode.COUPON_EXHAUSTED);
-                        }
-
-                        if (coupon.isExpired()) {
-                                log.warn("선착순 쿠폰 만료: couponId = {}", couponId);
-                                throw new kr.hhplus.be.server.coupon.exception.CouponExpiredException(
-                                                ErrorCode.COUPON_EXPIRED);
-                        }
-
-                        if (userCouponRepository.findByUserIdAndCouponId(userId, couponId).isPresent()) {
-                                log.warn("선착순 쿠폰 중복 발급: userId = {}, couponId = {}", userId, couponId);
-                                throw new CouponAlreadyIssuedException(ErrorCode.COUPON_ALREADY_ISSUED);
-                        }
-
-                        coupon.issue();
-                        Coupon savedCoupon = couponRepository.save(coupon);
-
-                        UserCoupon userCoupon = new UserCoupon(userId, couponId);
-                        UserCoupon savedUserCoupon = userCouponRepository.save(userCoupon);
-
-                        return convertToIssuedResponse(savedUserCoupon, savedCoupon);
-
-                } catch (DataIntegrityViolationException e) {
-                        log.warn("DB 제약 위반 - 중복 발급: userId = {}, couponId = {}", userId, couponId);
-                        throw new CouponAlreadyIssuedException(ErrorCode.COUPON_ALREADY_ISSUED);
-                }
-        }
-
-        /**
          * 사용자 보유 쿠폰 목록 조회 - N+1 문제 해결
          */
         public List<UserCouponResponse> getUserCoupons(Long userId) {
@@ -290,38 +250,6 @@ public class CouponService {
                                 .orElseThrow(() -> new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
 
                 return convertToAvailableResponse(coupon);
-        }
-
-        /**
-         * 쿠폰 생성 (관리자 기능) - 트랜잭션을 인프라 레이어로 이동
-         */
-        public AvailableCouponResponse createCoupon(String name, Coupon.DiscountType discountType,
-                        BigDecimal discountValue, Integer totalQuantity,
-                        BigDecimal maxDiscountAmount, BigDecimal minimumOrderAmount,
-                        java.time.LocalDateTime expiredAt) {
-                Coupon coupon = new Coupon(name, discountType, discountValue, totalQuantity,
-                                maxDiscountAmount, minimumOrderAmount, expiredAt);
-                Coupon savedCoupon = couponRepository.save(coupon);
-
-                return convertToAvailableResponse(savedCoupon);
-        }
-
-        /**
-         * 쿠폰 발급 통계 조회 (관리자용)
-         */
-        public Map<String, Object> getCouponStatistics(Long couponId) {
-                Coupon coupon = couponRepository.findById(couponId)
-                                .orElseThrow(() -> new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
-
-                return Map.of(
-                                "couponId", coupon.getId(),
-                                "couponName", coupon.getName(),
-                                "totalQuantity", coupon.getTotalQuantity(),
-                                "issuedQuantity", coupon.getIssuedQuantity(),
-                                "remainingQuantity", coupon.getRemainingQuantity(),
-                                "issuanceRate", (double) coupon.getIssuedQuantity() / coupon.getTotalQuantity() * 100,
-                                "isExhausted", coupon.isExhausted(),
-                                "isExpired", coupon.isExpired());
         }
 
         private AvailableCouponResponse convertToAvailableResponse(Coupon coupon) {

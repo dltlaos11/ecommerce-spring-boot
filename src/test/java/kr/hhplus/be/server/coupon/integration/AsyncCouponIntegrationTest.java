@@ -9,7 +9,6 @@ import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueResponse;
 import kr.hhplus.be.server.coupon.repository.CouponRepository;
 import kr.hhplus.be.server.coupon.repository.UserCouponRepository;
 import kr.hhplus.be.server.coupon.service.RedisCouponService;
-import kr.hhplus.be.server.coupon.worker.CouponIssueWorker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,7 +44,7 @@ class AsyncCouponIntegrationTest {
     private RedisCouponService redisCouponService;
 
     @Autowired
-    private CouponIssueWorker couponIssueWorker;
+    private kr.hhplus.be.server.coupon.consumer.CouponIssueConsumer couponIssueConsumer;
 
     @Autowired
     private CouponRepository couponRepository;
@@ -106,44 +105,6 @@ class AsyncCouponIntegrationTest {
     }
 
     @Test
-    @DisplayName("워커가 큐에서 요청을 처리하여 실제 쿠폰을 발급한다")
-    void workerProcessesQueueAndIssuesCoupon() throws Exception {
-        // Given
-        Long userId = 1L;
-        AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(userId, testCoupon.getId());
-
-        // 비동기 요청 (Redis 재고 선점 + 이벤트 발행)
-        AsyncCouponIssueResponse response = redisCouponService.requestCouponIssueAsync(request);
-        String requestId = response.requestId();
-
-        // 워커는 ZSet 큐 기반 처리 경로이므로 큐에 직접 적재해서 단독 검증한다
-        // (프로덕션 경로는 Kafka 컨슈머가 담당)
-        enqueueForWorker(requestId, userId, testCoupon.getId(), response.requestedAt());
-
-        // When: 워커가 큐를 처리
-        couponIssueWorker.processCouponIssueQueue();
-
-        // Then: 큐가 비워졌는지 확인
-        Long queueSize = redisCouponService.getQueueSize();
-        assertThat(queueSize).isEqualTo(0L);
-
-        // 요청 상태가 완료로 변경되었는지 확인
-        AsyncCouponIssueResponse finalStatus = redisCouponService.getRequestStatus(requestId);
-        assertThat(finalStatus.status()).isEqualTo("COMPLETED");
-        assertThat(finalStatus.issuedCouponId()).isNotNull();
-        assertThat(finalStatus.completedAt()).isNotNull();
-
-        // 실제 DB에 UserCoupon이 생성되었는지 확인
-        boolean couponIssued = userCouponRepository.findByUserIdAndCouponId(userId, testCoupon.getId())
-            .isPresent();
-        assertThat(couponIssued).isTrue();
-
-        // DB의 쿠폰 발급 수량이 증가했는지 확인
-        Coupon updatedCoupon = couponRepository.findById(testCoupon.getId()).orElseThrow();
-        assertThat(updatedCoupon.getIssuedQuantity()).isEqualTo(1);
-    }
-
-    @Test
     @DisplayName("동시에 여러 사용자가 쿠폰 발급을 요청해도 정확한 수량만 발급된다")
     void concurrentCouponIssueRequests_ShouldHandleCorrectly() throws InterruptedException {
         // Given
@@ -152,12 +113,14 @@ class AsyncCouponIntegrationTest {
         CountDownLatch latch = new CountDownLatch(threadCount);
 
         // When: 동시에 여러 사용자가 요청
+        java.util.concurrent.atomic.AtomicInteger accepted = new java.util.concurrent.atomic.AtomicInteger();
         for (int i = 1; i <= threadCount; i++) {
             final long userId = i;
             executorService.submit(() -> {
                 try {
                     AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(userId, testCoupon.getId());
                     redisCouponService.requestCouponIssueAsync(request);
+                    accepted.incrementAndGet();
                 } catch (Exception e) {
                     // 재고 소진 등의 예외는 예상된 동작
                     System.out.println("사용자 " + userId + " 요청 실패: " + e.getMessage());
@@ -170,24 +133,11 @@ class AsyncCouponIntegrationTest {
         latch.await(10, TimeUnit.SECONDS);
         executorService.shutdown();
 
-        // Then: Redis 재고 확인 (정확히 0개 또는 음수가 되지 않아야 함)
+        // Then: 선착순 판정은 Redis에서 끝난다. 정확히 재고(10)만큼만 접수되고 재고는 0에서 멈춘다.
+        // (과거 이 테스트는 쓰이지 않는 Redis 대기열 + 워커로 DB 저장까지 돌렸다. 운영 경로의 DB 저장은 Kafka 컨슈머)
         Integer finalStock = redisCouponService.getCurrentStock(testCoupon.getId());
-        assertThat(finalStock).isGreaterThanOrEqualTo(0);
-
-        // 큐에 추가된 요청 수 확인 (최대 10개까지만)
-        Long queueSize = redisCouponService.getQueueSize();
-        assertThat(queueSize).isLessThanOrEqualTo(10L);
-
-        // 실제로 모든 큐 요청을 처리
-        while (redisCouponService.getQueueSize() > 0) {
-            couponIssueWorker.processCouponIssueQueue();
-            Thread.sleep(100); // 잠시 대기
-        }
-
-        // 최종적으로 정확히 10개만 발급되었는지 확인
-        Coupon updatedCoupon = couponRepository.findById(testCoupon.getId()).orElseThrow();
-        assertThat(updatedCoupon.getIssuedQuantity()).isLessThanOrEqualTo(10);
-        assertThat(updatedCoupon.getRemainingQuantity()).isGreaterThanOrEqualTo(0);
+        assertThat(accepted.get()).isEqualTo(10);
+        assertThat(finalStock).isZero();
     }
 
     @Test
@@ -241,30 +191,14 @@ class AsyncCouponIntegrationTest {
         assertThat(status.status()).isEqualTo("PENDING");
         assertThat(status.requestId()).isEqualTo(requestId);
 
-        // 워커가 처리한 후 상태 확인 (워커는 ZSet 큐 경로이므로 직접 적재)
-        enqueueForWorker(requestId, userId, testCoupon.getId(), response.requestedAt());
-        couponIssueWorker.processCouponIssueQueue();
+        // 운영 경로처럼 컨슈머가 이벤트를 처리하면 COMPLETED로 바뀐다
+        // (테스트 프로파일에는 브로커가 없어 컨슈머를 직접 호출)
+        couponIssueConsumer.handleCouponIssue(
+                kr.hhplus.be.server.coupon.event.CouponIssueEvent.create(testCoupon.getId(), userId, requestId),
+                "user:" + userId, 0, 0L, null);
 
         AsyncCouponIssueResponse finalStatus = redisCouponService.getRequestStatus(requestId);
         assertThat(finalStatus.status()).isEqualTo("COMPLETED");
         assertThat(finalStatus.completedAt()).isNotNull();
-    }
-
-    /**
-     * 워커의 ZSet 큐에 요청 이벤트를 직접 적재 (워커 단독 검증용)
-     */
-    private void enqueueForWorker(String requestId, Long userId, Long couponId,
-            java.time.LocalDateTime requestedAt) {
-        try {
-            var event = new kr.hhplus.be.server.coupon.event.CouponIssueRequestEvent(
-                    requestId, userId, couponId, requestedAt);
-            String json = new com.fasterxml.jackson.databind.ObjectMapper()
-                    .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule())
-                    .writeValueAsString(event);
-            redisTemplate.opsForZSet().add("coupon:queue:processing", json,
-                    requestedAt.toInstant(java.time.ZoneOffset.UTC).toEpochMilli());
-        } catch (Exception e) {
-            throw new IllegalStateException("테스트 큐 적재 실패", e);
-        }
     }
 }

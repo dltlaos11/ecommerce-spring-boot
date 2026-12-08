@@ -130,35 +130,6 @@ public class OrderService {
         }
 
         /**
-         * 주문 번호로 조회
-         */
-        public OrderResponse getOrderByNumber(String orderNumber) {
-                log.debug("🔍 주문번호로 조회: orderNumber = {}", orderNumber);
-
-                Order order = orderRepository.findByOrderNumber(orderNumber)
-                                .orElseThrow(() -> new OrderNotFoundException(ErrorCode.ORDER_NOT_FOUND));
-
-                List<OrderItem> orderItems = orderItemRepository.findByOrderId(order.getId());
-
-                return convertToOrderResponse(order, orderItems);
-        }
-
-        /**
-         * 주문 취소
-         */
-        public void cancelOrder(Long orderId) {
-                log.info("❌ 주문 취소 요청: orderId = {}", orderId);
-
-                Order order = orderRepository.findById(orderId)
-                                .orElseThrow(() -> new OrderNotFoundException(ErrorCode.ORDER_NOT_FOUND));
-
-                order.cancel();
-                orderRepository.save(order);
-
-                log.info("✅ 주문 취소 완료: 주문번호 = {}", order.getOrderNumber());
-        }
-
-        /**
          * 주문 항목들 생성 (미리 조회된 상품 정보 사용)
          */
         private List<OrderItem> createOrderItemsWithProductInfo(Order order, List<OrderItemRequest> itemRequests,
@@ -171,27 +142,6 @@ public class OrderService {
                                                 throw new IllegalArgumentException(
                                                                 "상품 정보를 찾을 수 없습니다: " + itemRequest.productId());
                                         }
-
-                                        OrderItem orderItem = new OrderItem(
-                                                        order.getId(),
-                                                        itemRequest.productId(),
-                                                        product.name(),
-                                                        product.price(),
-                                                        itemRequest.quantity());
-
-                                        return orderItemRepository.save(orderItem);
-                                })
-                                .toList();
-        }
-
-        /**
-         * 주문 항목들 생성 (실제 상품 정보 조회) - 기존 메서드 유지
-         */
-        private List<OrderItem> createOrderItems(Order order, List<OrderItemRequest> itemRequests) {
-                return itemRequests.stream()
-                                .map(itemRequest -> {
-                                        // 🆕 실제 ProductService에서 상품 정보 조회
-                                        ProductResponse product = productService.getProduct(itemRequest.productId());
 
                                         OrderItem orderItem = new OrderItem(
                                                         order.getId(),

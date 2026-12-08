@@ -209,27 +209,6 @@ class ProductServiceTest {
     }
 
     @Test
-    @DisplayName("재고 복구 성공 - 주문 취소 시 재고가 정상적으로 복구된다")
-    void 재고복구_성공() {
-        // Given
-        Long productId = 1L;
-        Product product = createTestProduct(productId, "테스트 상품", "10000", 7);
-
-        when(productRepository.findById(productId)).thenReturn(Optional.of(product));
-        when(productRepository.save(any(Product.class))).thenReturn(product);
-
-        // When: 3개 복구
-        productService.restoreStock(productId, 3);
-
-        // Then: 재고가 10개로 늘어났는지 확인
-        assertThat(product.getStockQuantity()).isEqualTo(10);
-
-        verify(productRepository).findById(productId);
-        verify(productRepository).save(product);
-        verify(productCacheService).evictProductCache(productId);
-    }
-
-    @Test
     @DisplayName("상품명 검색 성공 - 검색어가 포함된 상품들을 반환한다")
     void 상품명검색_성공() {
         // Given
@@ -318,76 +297,6 @@ class ProductServiceTest {
                 .allMatch(stock -> stock > 0);
 
         verify(productRepository).findByStockQuantityGreaterThan(0);
-    }
-
-    @Test
-    @DisplayName("상품 생성 성공 - 유효한 데이터로 상품을 생성한다")
-    void 상품생성_성공() {
-        // Given
-        String name = "새로운 상품";
-        BigDecimal price = new BigDecimal("50000");
-        Integer stockQuantity = 100;
-
-        Product savedProduct = createTestProduct(1L, name, price.toString(), stockQuantity);
-        when(productRepository.save(any(Product.class))).thenReturn(savedProduct);
-
-        // When
-        ProductResponse response = productService.createProduct(name, price, stockQuantity);
-
-        // Then
-        assertThat(response).isNotNull();
-        assertThat(response.id()).isEqualTo(1L);
-        assertThat(response.name()).isEqualTo(name);
-        assertThat(response.price()).isEqualByComparingTo(price);
-        assertThat(response.stockQuantity()).isEqualTo(stockQuantity);
-
-        // save가 호출되었는지 검증
-        verify(productRepository).save(any(Product.class));
-    }
-
-    @Test
-    @DisplayName("상품 수정 성공 - 기존 상품의 정보를 수정한다")
-    void 상품수정_성공() {
-        // Given
-        Long productId = 1L;
-        Product existingProduct = createTestProduct(productId, "기존 상품", "100000", 10);
-
-        String newName = "수정된 상품";
-        BigDecimal newPrice = new BigDecimal("150000");
-
-        when(productRepository.findById(productId)).thenReturn(Optional.of(existingProduct));
-        when(productRepository.save(any(Product.class))).thenReturn(existingProduct);
-
-        // When
-        ProductResponse response = productService.updateProduct(productId, newName, newPrice);
-
-        // Then
-        assertThat(response.name()).isEqualTo(newName);
-        assertThat(response.price()).isEqualByComparingTo(newPrice);
-
-        // 도메인 객체의 상태도 변경되었는지 확인
-        assertThat(existingProduct.getName()).isEqualTo(newName);
-        assertThat(existingProduct.getPrice()).isEqualByComparingTo(newPrice);
-
-        verify(productRepository).findById(productId);
-        verify(productRepository).save(existingProduct);
-    }
-
-    @Test
-    @DisplayName("상품 삭제 성공 - 기존 상품을 삭제한다")
-    void 상품삭제_성공() {
-        // Given
-        Long productId = 1L;
-        Product existingProduct = createTestProduct(productId, "삭제할 상품", "100000", 10);
-
-        when(productRepository.findById(productId)).thenReturn(Optional.of(existingProduct));
-
-        // When
-        productService.deleteProduct(productId);
-
-        // Then
-        verify(productRepository).findById(productId);
-        verify(productRepository).delete(existingProduct);
     }
 
     @Test

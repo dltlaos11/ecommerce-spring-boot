@@ -115,16 +115,6 @@ public class Order {
     }
 
     /**
-     * 주문 취소 처리
-     */
-    public void cancel() {
-        if (this.status == OrderStatus.COMPLETED) {
-            throw new IllegalStateException("완료된 주문은 취소할 수 없습니다.");
-        }
-        this.status = OrderStatus.CANCELLED;
-    }
-
-    /**
      * 주문 실패 처리
      */
     public void fail() {
