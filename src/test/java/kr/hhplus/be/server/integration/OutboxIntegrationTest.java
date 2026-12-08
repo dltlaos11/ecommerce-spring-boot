@@ -54,6 +54,8 @@ class OutboxIntegrationTest {
     private TransactionTemplate transactionTemplate;
     @Autowired
     private TestDataHelper testDataHelper;
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @BeforeEach
     void setUp() {
@@ -111,6 +113,27 @@ class OutboxIntegrationTest {
         assertThat(outboxEventRepository.countByStatus(OutboxEvent.Status.PENDING)).isZero();
         assertThat(outboxEventRepository.countByStatus(OutboxEvent.Status.SENT)).isEqualTo(2);
         assertThat(outboxRelay.relayBatch()).isZero(); // 다시 돌려도 보낼 것이 없다
+    }
+
+    @Test
+    @DisplayName("다른 발행기가 점유 중인 이벤트는 건너뛰고, 점유가 만료되면(발행기가 죽은 경우) 다시 가져간다")
+    void 점유_중이면_건너뛰고_만료되면_다시_가져간다() {
+        transactionTemplate.executeWithoutResult(status -> {
+            outboxEventRecorder.record(sampleEvent("lease-1"));
+            outboxEventRecorder.record(sampleEvent("lease-2"));
+        });
+        jdbcTemplate.update("UPDATE outbox_events SET locked_until = ? WHERE event_id = 'lease-1'",
+                LocalDateTime.now().plusSeconds(30)); // 다른 발행기가 지금 처리 중
+        jdbcTemplate.update("UPDATE outbox_events SET locked_until = ? WHERE event_id = 'lease-2'",
+                LocalDateTime.now().minusSeconds(1)); // 점유했던 발행기가 죽어 만료됨
+
+        int sent = outboxRelay.relayBatch();
+
+        assertThat(sent).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM outbox_events WHERE event_id = 'lease-1'", String.class)).isEqualTo("PENDING");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM outbox_events WHERE event_id = 'lease-2'", String.class)).isEqualTo("SENT");
     }
 
     private OrderDataPlatformEvent sampleEvent(String eventId) {

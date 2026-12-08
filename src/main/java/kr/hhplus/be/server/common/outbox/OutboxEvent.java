@@ -31,8 +31,6 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class OutboxEvent {
 
-    private static final int MAX_ERROR_LENGTH = 500;
-
     public enum Status {
         PENDING, SENT
     }
@@ -64,7 +62,7 @@ public class OutboxEvent {
     @Column(name = "attempts", nullable = false)
     private int attempts;
 
-    @Column(name = "last_error", length = MAX_ERROR_LENGTH)
+    @Column(name = "last_error", length = 500)
     private String lastError;
 
     @Column(name = "created_at", nullable = false)
@@ -72,6 +70,10 @@ public class OutboxEvent {
 
     @Column(name = "sent_at")
     private LocalDateTime sentAt;
+
+    // 발행기가 이 시각까지 점유 중. 지나면 다른 발행기가 가져갈 수 있다 (OutboxRelay)
+    @Column(name = "locked_until")
+    private LocalDateTime lockedUntil;
 
     public OutboxEvent(String eventId, String eventType, String eventClass, String aggregateId, String payload) {
         this.eventId = eventId;
@@ -82,21 +84,5 @@ public class OutboxEvent {
         this.status = Status.PENDING;
         this.attempts = 0;
         this.createdAt = LocalDateTime.now();
-    }
-
-    public void markSent() {
-        this.status = Status.SENT;
-        this.attempts++;
-        this.sentAt = LocalDateTime.now();
-        this.lastError = null;
-    }
-
-    /**
-     * 발행 실패. PENDING으로 남아 다음 주기에 다시 시도된다.
-     */
-    public void markFailedAttempt(String error) {
-        this.attempts++;
-        this.lastError = error == null ? null
-                : error.substring(0, Math.min(error.length(), MAX_ERROR_LENGTH));
     }
 }
