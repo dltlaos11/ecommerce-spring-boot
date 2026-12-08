@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import kr.hhplus.be.server.order.repository.OrderItemRepository;
 import kr.hhplus.be.server.order.repository.ProductSalesSummary;
@@ -27,7 +26,6 @@ public class PopularProductService {
 
     private final OrderItemRepository orderItemRepository;
 
-    @Transactional(readOnly = true)
     public List<PopularProductResponse> getPopularProducts(int limit, int days) {
         List<ProductSalesSummary> summaries = orderItemRepository.findTopSellingSince(
                 LocalDateTime.now().minusDays(days), limit);

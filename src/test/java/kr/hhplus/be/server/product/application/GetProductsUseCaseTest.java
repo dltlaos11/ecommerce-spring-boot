@@ -211,17 +211,13 @@ class GetProductsUseCaseTest {
         }
 
         @Test
-        @DisplayName("ReadOnly 트랜잭션 확인 - @Transactional(readOnly=true)가 적용되어 있다")
+        @DisplayName("트랜잭션 없음 - 캐시 조회 동안 DB 커넥션을 쥐지 않는다")
         void ReadOnly트랜잭션_확인() {
-                // Given: UseCase 클래스
-                Class<GetProductsUseCase> clazz = GetProductsUseCase.class;
-
-                // Then: @Transactional(readOnly=true) 어노테이션이 적용되어 있어야 함
-                var transactional = clazz.getAnnotation(
+                // 상품 조회는 대부분 캐시에서 끝나므로 트랜잭션(= 시작 시 DB 커넥션 획득)을 두지 않는다
+                var transactional = GetProductsUseCase.class.getAnnotation(
                                 org.springframework.transaction.annotation.Transactional.class);
 
-                assertThat(transactional).isNotNull();
-                assertThat(transactional.readOnly()).isTrue();
+                assertThat(transactional).isNull();
         }
 
         @Test

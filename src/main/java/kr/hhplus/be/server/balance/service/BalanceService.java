@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import kr.hhplus.be.server.balance.domain.BalanceHistory;
 import kr.hhplus.be.server.balance.domain.UserBalance;
@@ -53,9 +52,8 @@ public class BalanceService {
          *
          * 잔액은 주문 결제도 바꾸므로 "조회 → 계산 → 저장"하면 다른 트랜잭션의 차감을 덮어쓴다.
          * 사용자 분산락(LockKeys.user)이 충전과 주문을 줄 세우고, 이 원자적 UPDATE가 안전망이 된다.
-         * 트랜잭션 경계: 잔액 변경 + 이력 저장이 하나의 원자적 단위
+         * 잔액 변경 + 이력 저장은 하나의 원자적 단위여야 한다. 트랜잭션은 진입점(ChargeBalanceUseCase)이 연다.
          */
-        @Transactional
         public ChargeBalanceResponse chargeBalance(Long userId, BigDecimal amount) {
                 log.debug("💰 잔액 충전 시작: userId = {}, amount = {}", userId, amount);
 
@@ -85,9 +83,8 @@ public class BalanceService {
 
         /**
          * 잔액 차감 (주문 결제) - 원자적 UPDATE ("잔액이 충분할 때만 빼라")
-         * 트랜잭션 경계: 잔액 차감 + 이력 저장이 하나의 원자적 단위
+         * 잔액 차감 + 이력 저장은 주문의 다른 쓰기와 함께 원자적이어야 한다. 트랜잭션은 진입점(CreateOrderUseCase)이 연다.
          */
-        @Transactional
         public void deductBalance(Long userId, BigDecimal amount, String orderId) {
                 log.debug("💳 잔액 차감 처리 시작: userId = {}, amount = {}, orderId = {}", userId, amount, orderId);
 
@@ -111,7 +108,6 @@ public class BalanceService {
                 log.debug("💳 잔액 차감 완료: userId = {}, 차감 후 잔액 = {}", userId, deductedBalance.getBalance());
         }
 
-        @Transactional
         public void refundBalance(Long userId, BigDecimal amount, String orderId) {
                 UserBalance userBalance = userBalanceRepository.findByUserId(userId)
                                 .orElseThrow(() -> {
@@ -156,7 +152,6 @@ public class BalanceService {
         /**
          * 동시성 안전한 잔액 충전 (분산락 기반)
          */
-        @Transactional
         public ChargeBalanceResponse chargeBalanceWithConcurrencyControl(Long userId, BigDecimal amount) {
                 log.info("🔒 동시성 제어 잔액 충전: userId = {}, amount = {}", userId, amount);
 

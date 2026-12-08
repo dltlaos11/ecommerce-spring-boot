@@ -1,6 +1,5 @@
 package kr.hhplus.be.server.product.application;
 
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -19,8 +18,9 @@ import lombok.RequiredArgsConstructor;
  * - "사용자가 인기 상품을 조회한다"
  * - "사용자가 재고를 확인한다"
  */
+// 트랜잭션을 두지 않는다. 상품 조회는 대부분 Redis 캐시에서 끝나는데, 트랜잭션을 열면 시작하는 순간
+// DB 커넥션을 잡아 캐시만 읽고 끝나는 요청도 커넥션을 쥐었다. DB가 필요하면 저장소 호출이 그때만 짧게 쓴다.
 @UseCase
-@Transactional(readOnly = true) // 조회 전용: dirty checking 생략 + 읽기 최적화
 @RequiredArgsConstructor
 public class GetProductsUseCase {
 

@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import kr.hhplus.be.server.balance.service.BalanceService;
 import kr.hhplus.be.server.common.annotation.UseCase;
@@ -40,6 +40,7 @@ public class CreateOrderUseCase {
     private final ProductService productService;
     private final BalanceService balanceService;
     private final CouponService couponService;
+    private final TransactionTemplate transactionTemplate;
 
     /**
      * 주문 생성 유스케이스 실행
@@ -49,21 +50,27 @@ public class CreateOrderUseCase {
      *
      * 트랜잭션 경계: 잔액 차감·재고 차감·쿠폰 사용·주문 저장은 하나의 원자적 단위여야 한다
      * (예: 잔액 차감 후 재고 차감이 실패하면 전체 롤백 - 부분 결제 방지)
-     * 실행 순서는 Aspect @Order로 보장: 분산락 획득 → 트랜잭션 시작 → 커밋 → 락 해제
+     *
+     * 트랜잭션은 그 쓰기들만 감싼다(TransactionTemplate). 상품 정보(Redis 캐시)·재고·쿠폰 확인 같은 읽기와 검증은
+     * 트랜잭션 밖에서 끝내, 그동안 DB 커넥션을 쥐지 않는다. 확인은 빠른 거절용이고 최종 판정은 쓰기 단계의
+     * 조건부 원자적 UPDATE가 한다. 과거에는 메서드 전체에 @Transactional이 붙어 캐시 읽기 동안에도 커넥션을 쥐었다.
+     *
+     * 실행 순서: 분산락 획득(Aspect) → 읽기·검증 → 커넥션 획득·트랜잭션 시작 → 쓰기 → 커밋·커넥션 반납 → 락 해제
      */
     @DistributedLock(waitTime = 5000)
-    @Transactional
     public OrderResponse execute(CreateOrderCommand command) {
         CreateOrderRequest request = command.request();
         log.info("주문 생성 유스케이스 실행: userId = {}, 상품 {}개",
                 request.userId(), request.items().size());
 
         try {
-            // 1️⃣ 재고 검증 - 모든 상품의 재고가 충분한지 확인
+            // ── 읽기·검증 (트랜잭션 밖) ──
+            // 1️⃣ 재고 검증 - 모든 상품의 재고가 충분한지 확인 (빠른 거절용)
             validateProductStock(request.items());
 
-            // 2️⃣ 총 주문 금액 계산
-            BigDecimal totalAmount = calculateTotalAmount(request.items());
+            // 2️⃣ 상품 정보 조회 + 총 주문 금액 계산
+            Map<Long, ProductResponse> productInfoMap = getProductInfoMap(request.items());
+            BigDecimal totalAmount = calculateTotalAmount(request.items(), productInfoMap);
             log.debug("총 주문 금액: {}", totalAmount);
 
             // 3️⃣ 쿠폰 할인 적용 (선택사항)
@@ -77,21 +84,24 @@ public class CreateOrderUseCase {
             BigDecimal finalAmount = totalAmount.subtract(discountAmount);
             log.debug("최종 결제 금액: {}", finalAmount);
 
-            // 5️⃣ 잔액 결제 처리
-            processPayment(request.userId(), finalAmount);
+            // ── 쓰기 (하나의 트랜잭션, DB 작업만) ──
+            BigDecimal discount = discountAmount;
+            OrderResponse orderResponse = transactionTemplate.execute(status -> {
+                // 5️⃣ 잔액 결제 처리
+                processPayment(request.userId(), finalAmount);
 
-            // 6️⃣ 재고 차감 처리
-            deductProductStock(request.items());
+                // 6️⃣ 재고 차감 처리
+                deductProductStock(request.items());
 
-            // 7️⃣ 쿠폰 사용 처리 (있는 경우)
-            if (request.couponId() != null) {
-                processCouponUsage(request.userId(), request.couponId(), totalAmount);
-            }
+                // 7️⃣ 쿠폰 사용 처리 (있는 경우)
+                if (request.couponId() != null) {
+                    processCouponUsage(request.userId(), request.couponId(), totalAmount);
+                }
 
-            // 8️⃣ 주문 생성 (상품 정보 포함)
-            Map<Long, ProductResponse> productInfoMap = getProductInfoMap(request.items());
-            OrderResponse orderResponse = orderService.createOrderWithProductInfo(
-                    request, totalAmount, discountAmount, finalAmount, productInfoMap);
+                // 8️⃣ 주문 생성 (상품 정보 포함) + Outbox 기록
+                return orderService.createOrderWithProductInfo(
+                        request, totalAmount, discount, finalAmount, productInfoMap);
+            });
 
             log.info("주문 생성 완료: 주문번호 = {}, 최종금액 = {}",
                     orderResponse.orderNumber(), finalAmount);
@@ -125,12 +135,9 @@ public class CreateOrderUseCase {
     /**
      * 2단계: 총 주문 금액 계산
      */
-    private BigDecimal calculateTotalAmount(List<OrderItemRequest> items) {
+    private BigDecimal calculateTotalAmount(List<OrderItemRequest> items, Map<Long, ProductResponse> productInfoMap) {
         return items.stream()
-                .map(item -> {
-                    ProductResponse product = productService.getProduct(item.productId());
-                    return product.price().multiply(new BigDecimal(item.quantity()));
-                })
+                .map(item -> productInfoMap.get(item.productId()).price().multiply(new BigDecimal(item.quantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 

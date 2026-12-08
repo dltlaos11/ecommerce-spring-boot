@@ -51,6 +51,11 @@ class CreateOrderUseCaseTest {
     @Mock
     private CouponService couponService;
 
+    @org.mockito.Spy
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate =
+            new org.springframework.transaction.support.TransactionTemplate(
+                    org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class));
+
     @InjectMocks
     private CreateOrderUseCase createOrderUseCase;
 
@@ -95,7 +100,7 @@ class CreateOrderUseCaseTest {
         assertThat(response.finalAmount()).isEqualByComparingTo(new BigDecimal("100000"));
 
         // 워크플로우 검증 - 각 단계별 호출 확인
-        verify(productService, times(3)).getProduct(1L); // validateStock, calculateTotal, getProductInfoMap
+        verify(productService, times(2)).getProduct(1L); // validateStock, getProductInfoMap (금액 계산은 조회한 정보를 재사용)
         verify(productService).hasEnoughStock(1L, 2);
         verify(balanceService).hasEnoughBalance(userId, new BigDecimal("100000"));
         verify(balanceService).deductBalance(eq(userId), eq(new BigDecimal("100000")), anyString());
@@ -204,7 +209,7 @@ class CreateOrderUseCaseTest {
                 .isInstanceOf(InsufficientBalanceException.class);
 
         // 잔액 검증에서 실패하므로 실제 차감은 호출되지 않음
-        verify(productService, times(2)).getProduct(1L); // validateStock + calculateTotalAmount
+        verify(productService, times(2)).getProduct(1L); // validateStock + getProductInfoMap
         verify(productService).hasEnoughStock(1L, 2);
         verify(balanceService).hasEnoughBalance(userId, new BigDecimal("200000"));
         verify(balanceService, never()).deductBalance(any(Long.class), any(BigDecimal.class), anyString());
@@ -241,7 +246,7 @@ class CreateOrderUseCaseTest {
                 .hasMessage("쿠폰을 사용할 수 없습니다: 최소 주문 금액을 만족하지 않습니다");
 
         // 쿠폰 검증에서 실패하므로 나머지는 호출되지 않음
-        verify(productService, times(2)).getProduct(1L); // validateStock + calculateTotalAmount
+        verify(productService, times(2)).getProduct(1L); // validateStock + getProductInfoMap
         verify(productService).hasEnoughStock(1L, 1);
         verify(couponService).validateAndCalculateDiscount(userId, couponId, new BigDecimal("50000"));
         verifyNoMoreInteractions(balanceService, orderService);
@@ -287,8 +292,8 @@ class CreateOrderUseCaseTest {
         assertThat(response.finalAmount()).isEqualByComparingTo(new BigDecimal("110000"));
 
         // 모든 상품에 대해 검증 - 각 상품이 3번씩 호출됨 (validate, calculate, getMap)
-        verify(productService, times(3)).getProduct(1L);
-        verify(productService, times(3)).getProduct(2L);
+        verify(productService, times(2)).getProduct(1L);
+        verify(productService, times(2)).getProduct(2L);
         verify(productService).hasEnoughStock(1L, 1);
         verify(productService).hasEnoughStock(2L, 2);
         verify(productService).reduceStock(1L, 1);
@@ -324,7 +329,8 @@ class CreateOrderUseCaseTest {
 
         boolean hasTransactional = executeMethod.isAnnotationPresent(
                 org.springframework.transaction.annotation.Transactional.class);
-        assertThat(hasTransactional).isTrue();
+        // 메서드 전체가 아니라 쓰기 블록만 TransactionTemplate으로 감싼다 (읽기·검증 동안 커넥션을 쥐지 않게)
+        assertThat(hasTransactional).isFalse();
 
         boolean hasDistributedLock = executeMethod.isAnnotationPresent(
                 kr.hhplus.be.server.common.lock.DistributedLock.class);
@@ -354,6 +360,8 @@ class CreateOrderUseCaseTest {
                 .filter(field -> !field.getName().contains("Mock")) // Mock 필드 제외
                 .filter(field -> !field.getName().equals("log")) // Lombok @Slf4j 필드 제외
                 .filter(field -> !field.getType().equals(org.slf4j.Logger.class)) // Logger 타입 제외
+                // 트랜잭션 경계 도구(인프라)는 서비스 의존이 아니므로 제외
+                .filter(field -> !field.getType().equals(org.springframework.transaction.support.TransactionTemplate.class))
                 .toList();
 
         // Then: 필요한 서비스들만 의존해야 함
@@ -402,7 +410,7 @@ class CreateOrderUseCaseTest {
         inOrder.verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any());
 
         // getProduct는 3번 호출됨 (validate, calculate, getMap)
-        verify(productService, times(3)).getProduct(1L);
+        verify(productService, times(2)).getProduct(1L);
     }
 
     // ==================== 테스트 헬퍼 메서드들 ====================

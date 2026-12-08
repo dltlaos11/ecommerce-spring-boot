@@ -9,7 +9,6 @@ import java.util.stream.Collectors;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon;
@@ -45,10 +44,9 @@ public class CouponService {
         /**
          * 분산락 기반 쿠폰 발급
          *
-         * 트랜잭션 경계: 쿠폰 수량 증가 + 사용자 쿠폰 저장이 하나의 원자적 단위
-         * 실행 순서: 분산락 획득(UseCase 프록시) → 트랜잭션 시작(여기) → 커밋 → 락 해제
+         * 쿠폰 수량 증가 + 사용자 쿠폰 저장은 하나의 원자적 단위여야 한다.
+         * 트랜잭션은 호출하는 진입점(IssueCouponUseCase)이 연다. 서비스는 트랜잭션을 선언하지 않는다.
          */
-        @Transactional
         public IssuedCouponResponse issueCoupon(Long couponId, Long userId) {
                 return processIssueCoupon(couponId, userId);
         }
@@ -62,8 +60,8 @@ public class CouponService {
          * 동시에 재전달된 메시지가 둘 다 중복 조회를 통과하면, 늦게 INSERT한 쪽이 유니크 제약에 걸려
          * DataIntegrityViolationException이 그대로 전파된다(트랜잭션은 롤백되어 수량 증가도 취소된다).
          * 트랜잭션 안에서는 이 예외를 정상 결과로 바꿀 수 없으므로(롤백 전용 표시) 호출자가 트랜잭션 밖에서 해석한다.
+         * 트랜잭션은 호출하는 진입점(CouponIssueConsumer)이 연다.
          */
-        @Transactional
         public AsyncIssueResult confirmAsyncIssue(Long couponId, Long userId) {
                 Optional<UserCoupon> existing = userCouponRepository.findByUserIdAndCouponId(userId, couponId);
                 if (existing.isPresent()) {

@@ -1,5 +1,7 @@
 package kr.hhplus.be.server.coupon.application;
 
+import org.springframework.transaction.support.TransactionTemplate;
+
 import kr.hhplus.be.server.common.annotation.UseCase;
 import kr.hhplus.be.server.common.lock.DistributedLock;
 import kr.hhplus.be.server.coupon.dto.IssuedCouponResponse;
@@ -21,15 +23,19 @@ import lombok.extern.slf4j.Slf4j;
 public class IssueCouponUseCase {
 
     private final CouponService couponService;
+    private final TransactionTemplate transactionTemplate;
 
     /**
      * 쿠폰 발급 유스케이스 실행
+     *
+     * 분산락 획득(Aspect) → 트랜잭션(발급 수량 UPDATE + 사용자 쿠폰 저장) → 커밋 → 락 해제
      */
     @DistributedLock(waitTime = 3000)
     public IssuedCouponResponse execute(IssueCouponCommand command) {
         log.info("쿠폰 발급 유스케이스 실행: couponId = {}, userId = {}",
                 command.couponId(), command.userId());
 
-        return couponService.issueCoupon(command.couponId(), command.userId());
+        return transactionTemplate.execute(status ->
+                couponService.issueCoupon(command.couponId(), command.userId()));
     }
 }

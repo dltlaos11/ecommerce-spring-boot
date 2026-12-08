@@ -27,6 +27,11 @@ spring:
     locations: classpath:db/migration
 
   jpa:
+    # OSIV(Open Session In View) 끔. 켜져 있으면(기본값) JPA 세션이 HTTP 요청 전체 동안 열려 있고,
+    # Spring이 Hibernate를 "세션이 닫힐 때까지 커넥션을 쥔다"(DELAYED_ACQUISITION_AND_HOLD)로 설정하므로
+    # DB 커넥션이 커밋이 아니라 요청이 끝날 때 반납된다. 실측: 커밋 → 분산락 해제 → (응답 작성) → 커넥션 반납.
+    # 락보다 먼저 DB를 한 번이라도 읽으면 커넥션을 쥔 채 분산락을 기다리게 된다.
+    open-in-view: false
     hibernate:
       ddl-auto: validate
     properties:

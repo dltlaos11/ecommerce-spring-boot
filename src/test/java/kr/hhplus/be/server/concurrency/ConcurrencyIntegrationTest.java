@@ -43,6 +43,12 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
     @Autowired
     private CouponService couponService;
 
+    @Autowired
+    private kr.hhplus.be.server.coupon.application.IssueCouponUseCase issueCouponUseCase;
+
+    @Autowired
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
     @BeforeEach
     void setUp() {
         // 각 테스트가 독립적으로 실행되도록 데이터 준비
@@ -104,7 +110,9 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
         List<CompletableFuture<Void>> futures = IntStream.range(0, concurrentOrders)
                 .mapToObj(i -> CompletableFuture.runAsync(() -> {
                     try {
-                        productService.reduceStock(productId, 1);
+                        // 트랜잭션은 진입점이 연다. 서비스를 트랜잭션 없이 부르면 원자적 UPDATE가 거부된다.
+                        // (과거 이 테스트는 그 거부를 "재고 부족"으로 삼켜, 성공 0건으로도 통과하고 있었다)
+                        transactionTemplate.executeWithoutResult(status -> productService.reduceStock(productId, 1));
                         successCount.incrementAndGet();
                     } catch (Exception e) {
                         // 재고 부족은 예상된 상황
@@ -116,6 +124,7 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
 
         // Then
         ProductResponse finalProduct = productService.getProduct(productId);
+        assertThat(successCount.get()).isGreaterThan(0); // 전부 실패해도 통과하는 것을 막는다
         assertThat(initialStock - successCount.get()).isEqualTo(finalProduct.stockQuantity());
     }
 
@@ -135,7 +144,9 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
         List<CompletableFuture<Void>> futures = IntStream.range(0, concurrentRequests)
                 .mapToObj(userId -> CompletableFuture.runAsync(() -> {
                     try {
-                        couponService.issueCoupon(couponId, (long) userId + 5000);
+                        // 실제 진입점(분산락 + 트랜잭션)을 거친다
+                        issueCouponUseCase.execute(new kr.hhplus.be.server.coupon.application.IssueCouponCommand(
+                                couponId, (long) userId + 5000));
                         successCount.incrementAndGet();
                     } catch (Exception e) {
                         // 중복 발급 차단은 예상된 상황

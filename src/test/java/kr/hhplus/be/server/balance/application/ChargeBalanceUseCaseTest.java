@@ -36,6 +36,11 @@ class ChargeBalanceUseCaseTest {
     @Mock
     private BalanceService balanceService;
 
+    @org.mockito.Spy
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate =
+            new org.springframework.transaction.support.TransactionTemplate(
+                    org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class));
+
     @InjectMocks
     private ChargeBalanceUseCase chargeBalanceUseCase;
 
@@ -107,7 +112,7 @@ class ChargeBalanceUseCaseTest {
     @Test
     @DisplayName("트랜잭션 경계 확인 - 트랜잭션은 UseCase가 아닌 Service에 있다")
     void 트랜잭션_경계_확인() throws NoSuchMethodException {
-        // UseCase에는 @Transactional이 없어야 함 (락 획득 → 트랜잭션 순서 보장)
+        // UseCase에도 @Transactional은 없다 (메서드 전체가 아니라 쓰기 블록만 TransactionTemplate으로)
         boolean useCaseHasTransactional = ChargeBalanceUseCase.class.isAnnotationPresent(
                 org.springframework.transaction.annotation.Transactional.class);
         assertThat(useCaseHasTransactional).isFalse();
@@ -117,7 +122,8 @@ class ChargeBalanceUseCaseTest {
                 "chargeBalance", Long.class, java.math.BigDecimal.class);
         boolean serviceHasTransactional = chargeMethod.isAnnotationPresent(
                 org.springframework.transaction.annotation.Transactional.class);
-        assertThat(serviceHasTransactional).isTrue();
+        // 서비스는 트랜잭션을 선언하지 않는다. 트랜잭션은 UseCase가 TransactionTemplate으로 쓰기만 감싼다
+        assertThat(serviceHasTransactional).isFalse();
 
         // 분산락은 UseCase.execute에 적용 (트랜잭션보다 바깥)
         var executeMethod = ChargeBalanceUseCase.class.getDeclaredMethod(
@@ -150,6 +156,8 @@ class ChargeBalanceUseCaseTest {
                 .filter(field -> !field.getName().contains("Mock")) // Mock 필드 제외
                 .filter(field -> !field.getName().equals("log")) // Lombok @Slf4j 필드 제외
                 .filter(field -> !field.getType().equals(org.slf4j.Logger.class)) // Logger 타입 제외
+                // 트랜잭션 경계 도구(인프라)는 서비스 의존이 아니므로 제외
+                .filter(field -> !field.getType().equals(org.springframework.transaction.support.TransactionTemplate.class))
                 .toList();
 
         // Then: BalanceService 하나만 의존해야 함 (log 필드 제외)

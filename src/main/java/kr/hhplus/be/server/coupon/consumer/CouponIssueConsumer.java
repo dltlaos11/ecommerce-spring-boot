@@ -6,6 +6,7 @@ import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
 import kr.hhplus.be.server.coupon.dto.AsyncIssueResult;
@@ -32,6 +33,7 @@ public class CouponIssueConsumer {
 
     /** DB 확정은 동기 발급과 같은 서비스·쿼리를 쓴다 (과거엔 컨슈머가 발급 로직을 따로 갖고 있어 수량이 어긋났다) */
     private final CouponService couponService;
+    private final TransactionTemplate transactionTemplate;
     private final UserCouponRepository userCouponRepository;
 
     /**
@@ -59,11 +61,12 @@ public class CouponIssueConsumer {
                 "eventId={}, couponId={}, userId={}, partition={}, offset={}",
                 event.eventId(), event.couponId(), event.userId(), partition, offset);
 
-        // 트랜잭션은 CouponService.confirmAsyncIssue 안에서만 열린다.
-        // 이 메서드가 트랜잭션 밖에 있어야, 유니크 제약 위반으로 롤백된 뒤 그 결과를 '이미 발급됨'으로 해석할 수 있다.
+        // 컨슈머는 UseCase처럼 작업의 진입점이라 여기서 트랜잭션을 연다. DB 확정만 감싼다.
+        // 해석은 트랜잭션 밖에서 해야, 유니크 제약 위반으로 롤백된 뒤 그 결과를 '이미 발급됨'으로 바꿀 수 있다.
         AsyncIssueResult result;
         try {
-            result = couponService.confirmAsyncIssue(event.couponId(), event.userId());
+            result = transactionTemplate.execute(status ->
+                    couponService.confirmAsyncIssue(event.couponId(), event.userId()));
         } catch (DataIntegrityViolationException e) {
             result = resolveIntegrityViolation(event, e);
         } catch (Exception e) {

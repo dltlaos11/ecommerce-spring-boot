@@ -1,5 +1,7 @@
 package kr.hhplus.be.server.balance.application;
 
+import org.springframework.transaction.support.TransactionTemplate;
+
 import kr.hhplus.be.server.balance.dto.ChargeBalanceResponse;
 import kr.hhplus.be.server.balance.service.BalanceService;
 import kr.hhplus.be.server.common.annotation.UseCase;
@@ -21,9 +23,14 @@ import lombok.extern.slf4j.Slf4j;
 public class ChargeBalanceUseCase {
 
     private final BalanceService balanceService;
+    private final TransactionTemplate transactionTemplate;
 
+    /**
+     * 분산락 획득(Aspect) → 트랜잭션(잔액 UPDATE + 이력 저장) → 커밋 → 락 해제
+     */
     @DistributedLock(waitTime = 3000)
     public ChargeBalanceResponse execute(ChargeBalanceCommand command) {
-        return balanceService.chargeBalance(command.userId(), command.amount());
+        return transactionTemplate.execute(status ->
+                balanceService.chargeBalance(command.userId(), command.amount()));
     }
 }
