@@ -6,7 +6,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.ranking.dto.ProductRankingResponse;
-import kr.hhplus.be.server.ranking.service.ProductRankingService;
+import kr.hhplus.be.server.ranking.application.ClearRankingUseCase;
+import kr.hhplus.be.server.ranking.application.GetProductRankingUseCase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -24,7 +25,8 @@ import java.util.List;
 @Tag(name = "상품 랭킹", description = "Redis Sorted Set 기반 실시간 인기 상품 랭킹 API. 주문 완료 시 커밋 후(AFTER_COMMIT) 판매 수량이 집계됩니다")
 public class RankingController {
 
-    private final ProductRankingService rankingService;
+    private final GetProductRankingUseCase getProductRankingUseCase;
+    private final ClearRankingUseCase clearRankingUseCase;
 
     /**
      * 일간 인기 상품 TOP 랭킹 조회
@@ -43,7 +45,7 @@ public class RankingController {
         
         log.info("📊 일간 TOP 랭킹 조회 요청: limit={}", limit);
         
-        List<ProductRankingResponse> rankings = rankingService.getDailyTopProducts(limit);
+        List<ProductRankingResponse> rankings = getProductRankingUseCase.executeGetDaily(limit);
         
         log.info("✅ 일간 TOP 랭킹 조회 완료: 조회된 상품 수={}", rankings.size());
         
@@ -67,7 +69,7 @@ public class RankingController {
         
         log.info("📊 3일 집계 TOP 랭킹 조회 요청: limit={}", limit);
         
-        List<ProductRankingResponse> rankings = rankingService.getWeeklyTopProducts(limit);
+        List<ProductRankingResponse> rankings = getProductRankingUseCase.executeGetThreeDays(limit);
         
         log.info("✅ 3일 집계 TOP 랭킹 조회 완료: 조회된 상품 수={}", rankings.size());
         
@@ -90,7 +92,7 @@ public class RankingController {
         
         log.info("📊 상품 랭킹 조회 요청: productId={}", productId);
         
-        Long rank = rankingService.getProductRank(productId);
+        Long rank = getProductRankingUseCase.executeGetRank(productId);
         
         if (rank != null) {
             log.info("✅ 상품 랭킹 조회 완료: productId={}, rank={}", productId, rank);
@@ -119,7 +121,7 @@ public class RankingController {
         
         try {
             LocalDate targetDate = LocalDate.parse(date);
-            rankingService.clearRankingData(targetDate);
+            clearRankingUseCase.execute(targetDate);
             
             log.info("✅ 랭킹 데이터 초기화 완료: date={}", date);
             

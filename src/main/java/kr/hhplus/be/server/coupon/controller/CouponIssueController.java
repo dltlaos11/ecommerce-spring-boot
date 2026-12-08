@@ -8,7 +8,9 @@ import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueRequest;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueResponse;
 import kr.hhplus.be.server.coupon.dto.CouponStockResponse;
-import kr.hhplus.be.server.coupon.service.RedisCouponService;
+import kr.hhplus.be.server.coupon.application.GetAsyncCouponStatusUseCase;
+import kr.hhplus.be.server.coupon.application.InitializeCouponStockUseCase;
+import kr.hhplus.be.server.coupon.application.RequestAsyncCouponIssueUseCase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -26,7 +28,9 @@ import jakarta.validation.Valid;
 @Tag(name = "쿠폰 발급 (비동기)", description = "Redis 원자연산으로 선착순을 즉시 판정하고, DB 반영은 Kafka로 위임하는 대용량 트래픽용 발급 API")
 public class CouponIssueController {
     
-    private final RedisCouponService redisCouponService;
+    private final RequestAsyncCouponIssueUseCase requestAsyncCouponIssueUseCase;
+    private final GetAsyncCouponStatusUseCase getAsyncCouponStatusUseCase;
+    private final InitializeCouponStockUseCase initializeCouponStockUseCase;
     
     @PostMapping("/issue")
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -48,7 +52,7 @@ public class CouponIssueController {
                 request.userId(), request.couponId());
         
         try {
-            AsyncCouponIssueResponse response = redisCouponService.requestCouponIssueAsync(request);
+            AsyncCouponIssueResponse response = requestAsyncCouponIssueUseCase.execute(request);
             
             log.info("✅ 비동기 쿠폰 발급 요청 접수: requestId={}", response.requestId());
             
@@ -77,7 +81,7 @@ public class CouponIssueController {
         log.debug("📊 쿠폰 발급 상태 조회: requestId={}", requestId);
         
         try {
-            AsyncCouponIssueResponse response = redisCouponService.getRequestStatus(requestId);
+            AsyncCouponIssueResponse response = getAsyncCouponStatusUseCase.executeGetRequestStatus(requestId);
             
             log.debug("✅ 상태 조회 완료: requestId={}, status={}", requestId, response.status());
             
@@ -105,7 +109,7 @@ public class CouponIssueController {
         log.info("🔄 쿠폰 재고 초기화 요청: couponId={}", couponId);
         
         try {
-            boolean loaded = redisCouponService.initializeCouponStock(couponId);
+            boolean loaded = initializeCouponStockUseCase.execute(couponId);
 
             log.info("✅ 쿠폰 재고 초기화 요청 처리: couponId={}, loaded={}", couponId, loaded);
 
@@ -130,7 +134,7 @@ public class CouponIssueController {
             @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId) {
         
         try {
-            Integer currentStock = redisCouponService.getCurrentStock(couponId);
+            Integer currentStock = getAsyncCouponStatusUseCase.executeGetStock(couponId);
             CouponStockResponse stockInfo = CouponStockResponse.of(couponId, currentStock);
             
             log.debug("📊 쿠폰 재고 조회: couponId={}, stock={}", couponId, currentStock);

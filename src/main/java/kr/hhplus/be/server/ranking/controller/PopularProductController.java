@@ -12,7 +12,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.ranking.dto.PopularProductResponse;
-import kr.hhplus.be.server.ranking.service.PopularProductService;
+import kr.hhplus.be.server.ranking.application.GetPopularProductsUseCase;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -29,7 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 @Tag(name = "상품 관리", description = "상품 조회 및 검색 API")
 public class PopularProductController {
 
-    private final PopularProductService popularProductService;
+    private final GetPopularProductsUseCase getPopularProductsUseCase;
 
     @GetMapping("/popular")
     @Operation(summary = "인기 상품 조회", description = """
@@ -49,6 +49,6 @@ public class PopularProductController {
         }
 
         log.info("인기 상품 조회 요청 - limit: {}, 기간: {}일", limit, days);
-        return CommonResponse.success(popularProductService.getPopularProducts(limit, days));
+        return CommonResponse.success(getPopularProductsUseCase.execute(limit, days));
     }
 }
