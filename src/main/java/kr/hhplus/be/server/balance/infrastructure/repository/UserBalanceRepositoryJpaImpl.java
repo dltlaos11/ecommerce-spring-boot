@@ -2,7 +2,6 @@ package kr.hhplus.be.server.balance.infrastructure.repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Repository;
@@ -75,22 +74,11 @@ public class UserBalanceRepositoryJpaImpl implements UserBalanceRepository {
         return jpaRepository.save(userBalance);
     }
 
-    @Override
-    public Optional<UserBalance> findById(Long id) {
-        return jpaRepository.findById(id);
-    }
-
-    @Override
-    public List<UserBalance> findAll() {
-        return jpaRepository.findAll();
-    }
+    // saveWithHistory / deductBalanceWithTransaction 제거
+    // - 비즈니스 단위의 트랜잭션은 BalanceService에서 @Transactional로 관리
 
     @Override
     public void delete(UserBalance userBalance) {
         jpaRepository.delete(userBalance);
-        log.debug("🗑️ 사용자 잔액 삭제: id = {}", userBalance.getId());
     }
-
-    // saveWithHistory / deductBalanceWithTransaction 제거
-    // - 비즈니스 단위의 트랜잭션은 BalanceService에서 @Transactional로 관리
 }

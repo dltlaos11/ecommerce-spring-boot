@@ -72,17 +72,5 @@ public class CouponRepositoryJpaImpl implements CouponRepository {
         return jpaRepository.save(coupon);
     }
 
-    @Override
-    public void delete(Coupon coupon) {
-        jpaRepository.delete(coupon);
-        log.debug("쿠폰 삭제: id = {}", coupon.getId());
-    }
-
-    @Override
-    public void deleteById(Long id) {
-        jpaRepository.deleteById(id);
-        log.debug("쿠폰 삭제: id = {}", id);
-    }
-
     // 비관적 락 메서드 제거 - 분산락으로 대체
 }

@@ -2,7 +2,6 @@ package kr.hhplus.be.server.order.repository;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 import kr.hhplus.be.server.order.domain.OrderItem;
 
@@ -12,21 +11,9 @@ import kr.hhplus.be.server.order.domain.OrderItem;
  */
 public interface OrderItemRepository {
 
-    Optional<OrderItem> findById(Long id);
-
     List<OrderItem> findByOrderId(Long orderId);
 
-    List<OrderItem> findByProductId(Long productId);
-
     OrderItem save(OrderItem orderItem);
-
-    void delete(OrderItem orderItem);
-
-    void deleteById(Long id);
-
-    void deleteByOrderId(Long orderId);
-
-    List<OrderItem> findAll();
 
     /**
      * N+1 문제 해결: 여러 주문의 항목들을 한 번에 조회

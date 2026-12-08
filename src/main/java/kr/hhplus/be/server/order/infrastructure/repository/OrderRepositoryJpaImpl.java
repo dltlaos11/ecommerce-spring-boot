@@ -31,18 +31,8 @@ public class OrderRepositoryJpaImpl implements OrderRepository {
     }
 
     @Override
-    public Optional<Order> findByOrderNumber(String orderNumber) {
-        return jpaRepository.findByOrderNumber(orderNumber);
-    }
-
-    @Override
     public List<Order> findByUserIdOrderByCreatedAtDesc(Long userId) {
         return jpaRepository.findByUserIdOrderByCreatedAtDesc(userId);
-    }
-
-    @Override
-    public List<Order> findAll() {
-        return jpaRepository.findAll();
     }
 
     @Override
@@ -57,22 +47,5 @@ public class OrderRepositoryJpaImpl implements OrderRepository {
     @Override
     public void delete(Order order) {
         jpaRepository.delete(order);
-        log.debug("🗑️ 주문 삭제: id = {}", order.getId());
-    }
-
-    @Override
-    public void deleteById(Long id) {
-        jpaRepository.deleteById(id);
-        log.debug("🗑️ 주문 삭제: id = {}", id);
-    }
-
-    @Override
-    public List<Order> findByStatus(Order.OrderStatus status) {
-        return jpaRepository.findByStatus(status);
-    }
-
-    @Override
-    public List<Order> findByUserIdAndStatus(Long userId, Order.OrderStatus status) {
-        return jpaRepository.findByUserIdAndStatus(userId, status);
     }
 }

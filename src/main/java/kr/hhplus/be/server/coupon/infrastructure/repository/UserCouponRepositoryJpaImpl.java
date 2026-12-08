@@ -42,11 +42,6 @@ public class UserCouponRepositoryJpaImpl implements UserCouponRepository {
     }
 
     @Override
-    public Optional<UserCoupon> findById(Long id) {
-        return jpaRepository.findById(id);
-    }
-
-    @Override
     public List<UserCoupon> findByUserId(Long userId) {
         return jpaRepository.findByUserId(userId);
     }
@@ -54,11 +49,6 @@ public class UserCouponRepositoryJpaImpl implements UserCouponRepository {
     @Override
     public Optional<UserCoupon> findByUserIdAndCouponId(Long userId, Long couponId) {
         return jpaRepository.findByUserIdAndCouponId(userId, couponId);
-    }
-
-    @Override
-    public boolean existsByUserIdAndCouponId(Long userId, Long couponId) {
-        return jpaRepository.existsByUserIdAndCouponId(userId, couponId);
     }
 
     @Override
@@ -74,18 +64,6 @@ public class UserCouponRepositoryJpaImpl implements UserCouponRepository {
         // saveAndFlush: 유니크 제약(userId, couponId) 위반을 커밋 시점이 아닌 저장 시점에 감지
         // → Service 레이어의 DataIntegrityViolationException catch(2차 방어)가 동작하도록 보장
         return jpaRepository.saveAndFlush(userCoupon);
-    }
-
-    @Override
-    public void delete(UserCoupon userCoupon) {
-        jpaRepository.delete(userCoupon);
-        log.debug("🗑️ 사용자 쿠폰 삭제: id = {}", userCoupon.getId());
-    }
-
-    @Override
-    public void deleteById(Long id) {
-        jpaRepository.deleteById(id);
-        log.debug("🗑️ 사용자 쿠폰 삭제: id = {}", id);
     }
 
     @Override

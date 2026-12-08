@@ -1,7 +1,6 @@
 package kr.hhplus.be.server.balance.repository;
 
 import java.util.List;
-import java.util.Optional;
 
 import kr.hhplus.be.server.balance.domain.BalanceHistory;
 
@@ -34,37 +33,4 @@ public interface BalanceHistoryRepository {
      * @return 최근 이력 목록
      */
     List<BalanceHistory> findRecentHistoriesByUserId(Long userId, int limit);
-
-    /**
-     * 특정 거래 유형 이력 조회
-     * 
-     * @param userId          사용자 ID
-     * @param transactionType 거래 유형
-     * @return 해당 유형의 이력 목록
-     */
-    List<BalanceHistory> findByUserIdAndTransactionType(Long userId,
-            BalanceHistory.TransactionType transactionType);
-
-    /**
-     * 거래 ID로 이력 조회 (중복 방지용)
-     * 
-     * @param transactionId 거래 ID
-     * @return 해당 거래 이력
-     */
-    Optional<BalanceHistory> findByTransactionId(String transactionId);
-
-    /**
-     * ID로 이력 조회
-     * 
-     * @param id 이력 ID
-     * @return 이력 정보
-     */
-    Optional<BalanceHistory> findById(Long id);
-
-    /**
-     * 모든 이력 조회 (관리자용)
-     * 
-     * @return 전체 이력 목록
-     */
-    List<BalanceHistory> findAll();
 }

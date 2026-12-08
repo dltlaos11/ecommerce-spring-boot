@@ -48,17 +48,6 @@ public class ProductRepositoryJpaImpl implements ProductRepository {
     }
 
     @Override
-    public void delete(Product product) {
-        jpaRepository.delete(product);
-    }
-
-    @Override
-    public void deleteById(Long id) {
-        jpaRepository.deleteById(id);
-        log.debug("🗑️ 상품 삭제: id = {}", id);
-    }
-
-    @Override
     public boolean decreaseStock(Long productId, int quantity) {
         int updated = jpaRepository.decreaseStock(productId, quantity, LocalDateTime.now());
         if (updated == 0) {
@@ -89,5 +78,10 @@ public class ProductRepositoryJpaImpl implements ProductRepository {
     @Override
     public List<Product> findByStockQuantityGreaterThan(Integer quantity) {
         return jpaRepository.findByStockQuantityGreaterThan(quantity);
+    }
+
+    @Override
+    public void delete(Product product) {
+        jpaRepository.delete(product);
     }
 }

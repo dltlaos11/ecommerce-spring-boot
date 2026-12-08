@@ -1,6 +1,5 @@
 package kr.hhplus.be.server.balance.repository;
 
-import java.util.List;
 import java.util.Optional;
 
 import kr.hhplus.be.server.balance.domain.UserBalance;
@@ -41,28 +40,6 @@ public interface UserBalanceRepository {
     UserBalance save(UserBalance userBalance);
 
     /**
-     * ID로 잔액 조회
-     * 
-     * @param id 잔액 ID
-     * @return 잔액 정보
-     */
-    Optional<UserBalance> findById(Long id);
-
-    /**
-     * 모든 잔액 조회 (관리자용)
-     * 
-     * @return 전체 잔액 목록
-     */
-    List<UserBalance> findAll();
-
-    /**
-     * 사용자 잔액 삭제
-     *
-     * @param userBalance 삭제할 잔액 정보
-     */
-    void delete(UserBalance userBalance);
-
-    /**
      * 잔액을 원자적으로 차감한다. 잔액이 충분할 때만 줄인다.
      *
      * @return 차감 후 잔액. 잔액이 부족하거나 잔액 정보가 없으면 empty
@@ -79,4 +56,9 @@ public interface UserBalanceRepository {
     // saveWithHistory / deductBalanceWithTransaction 제거
     // - 여러 쓰기를 묶는 트랜잭션 경계는 Service 레이어에서 관리
     // - 저장소는 단일 작업 단위의 CRUD만 책임진다
+
+    /**
+     * 테스트 데이터 정리용 (운영 코드에서는 호출하지 않음)
+     */
+    void delete(UserBalance userBalance);
 }

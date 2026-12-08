@@ -51,20 +51,6 @@ public interface ProductRepository {
     Product save(Product product);
 
     /**
-     * 상품 삭제
-     * 
-     * @param product 삭제할 상품
-     */
-    void delete(Product product);
-
-    /**
-     * ID로 상품 삭제
-     * 
-     * @param id 삭제할 상품 ID
-     */
-    void deleteById(Long id);
-
-    /**
      * 재고를 원자적으로 차감한다. 재고가 충분할 때만 줄인다.
      *
      * @return 차감했으면 true, 재고 부족이거나 없는 상품이면 false
@@ -94,4 +80,9 @@ public interface ProductRepository {
      * @return 재고가 0보다 큰 상품 목록
      */
     List<Product> findByStockQuantityGreaterThan(Integer quantity);
+
+    /**
+     * 테스트 데이터 정리용 (운영 코드에서는 호출하지 않음)
+     */
+    void delete(Product product);
 }

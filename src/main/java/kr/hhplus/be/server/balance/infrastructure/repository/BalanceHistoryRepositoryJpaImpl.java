@@ -1,7 +1,6 @@
 package kr.hhplus.be.server.balance.infrastructure.repository;
 
 import java.util.List;
-import java.util.Optional;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
@@ -43,26 +42,5 @@ public class BalanceHistoryRepositoryJpaImpl implements BalanceHistoryRepository
     public List<BalanceHistory> findRecentHistoriesByUserId(Long userId, int limit) {
         PageRequest pageRequest = PageRequest.of(0, limit);
         return jpaRepository.findRecentHistoriesByUserId(userId, pageRequest);
-    }
-
-    @Override
-    public List<BalanceHistory> findByUserIdAndTransactionType(Long userId,
-            BalanceHistory.TransactionType transactionType) {
-        return jpaRepository.findByUserIdAndTransactionTypeOrderByCreatedAtDesc(userId, transactionType);
-    }
-
-    @Override
-    public Optional<BalanceHistory> findByTransactionId(String transactionId) {
-        return jpaRepository.findByTransactionId(transactionId);
-    }
-
-    @Override
-    public Optional<BalanceHistory> findById(Long id) {
-        return jpaRepository.findById(id);
-    }
-
-    @Override
-    public List<BalanceHistory> findAll() {
-        return jpaRepository.findAll();
     }
 }

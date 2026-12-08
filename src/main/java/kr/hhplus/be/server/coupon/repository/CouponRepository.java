@@ -46,16 +46,6 @@ public interface CouponRepository {
      */
     boolean increaseIssuedQuantity(Long couponId);
 
-    /**
-     * 쿠폰 삭제
-     */
-    void delete(Coupon coupon);
-
-    /**
-     * ID로 쿠폰 삭제
-     */
-    void deleteById(Long id);
-
     // 비관적 락 메서드 제거 - 분산락으로 대체
     // issueWithTransaction 제거 - 트랜잭션 경계는 Service 레이어에서 관리 (저장소는 도메인 모델만 다룬다)
 }

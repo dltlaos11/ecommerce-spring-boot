@@ -21,14 +21,6 @@ import kr.hhplus.be.server.coupon.domain.UserCoupon;
 public interface UserCouponRepository {
 
     /**
-     * ID로 사용자 쿠폰 조회
-     * 
-     * @param id 사용자 쿠폰 ID
-     * @return 사용자 쿠폰 정보
-     */
-    Optional<UserCoupon> findById(Long id);
-
-    /**
      * 사용자별 쿠폰 목록 조회
      * 
      * @param userId 사용자 ID
@@ -44,15 +36,6 @@ public interface UserCouponRepository {
      * @return 해당 쿠폰 보유 정보 (없으면 Empty)
      */
     Optional<UserCoupon> findByUserIdAndCouponId(Long userId, Long couponId);
-
-    /**
-     * 사용자별 특정 쿠폰 보유 여부 확인 (중복 발급 방지용 - Boolean)
-     * 
-     * @param userId   사용자 ID
-     * @param couponId 쿠폰 ID
-     * @return 해당 쿠폰 보유 여부
-     */
-    boolean existsByUserIdAndCouponId(Long userId, Long couponId);
 
     /**
      * 사용자별 사용 가능한 쿠폰 목록 조회
@@ -76,20 +59,6 @@ public interface UserCouponRepository {
      * @return 사용 처리했으면 true, 이미 사용·만료됐거나 보유하지 않은 쿠폰이면 false
      */
     boolean markUsed(Long userId, Long couponId);
-
-    /**
-     * 사용자 쿠폰 삭제
-     * 
-     * @param userCoupon 삭제할 사용자 쿠폰
-     */
-    void delete(UserCoupon userCoupon);
-
-    /**
-     * ID로 사용자 쿠폰 삭제
-     * 
-     * @param id 삭제할 사용자 쿠폰 ID
-     */
-    void deleteById(Long id);
 
     /**
      * 모든 사용자 쿠폰 조회 (관리자용)

@@ -30,27 +30,12 @@ public interface OrderRepository {
     Optional<Order> findById(Long id);
 
     /**
-     * 주문 번호로 주문 조회
-     * 
-     * @param orderNumber 주문 번호
-     * @return 주문 정보
-     */
-    Optional<Order> findByOrderNumber(String orderNumber);
-
-    /**
      * 사용자별 주문 목록 조회 (최신순)
      * 
      * @param userId 사용자 ID
      * @return 사용자의 주문 목록
      */
     List<Order> findByUserIdOrderByCreatedAtDesc(Long userId);
-
-    /**
-     * 모든 주문 목록 조회
-     * 
-     * @return 전체 주문 목록
-     */
-    List<Order> findAll();
 
     /**
      * 주문 저장 (생성 또는 수정)
@@ -61,33 +46,7 @@ public interface OrderRepository {
     Order save(Order order);
 
     /**
-     * 주문 삭제
-     * 
-     * @param order 삭제할 주문
+     * 테스트 데이터 정리용 (운영 코드에서는 호출하지 않음)
      */
     void delete(Order order);
-
-    /**
-     * ID로 주문 삭제
-     * 
-     * @param id 삭제할 주문 ID
-     */
-    void deleteById(Long id);
-
-    /**
-     * 특정 상태의 주문 목록 조회
-     * 
-     * @param status 주문 상태
-     * @return 해당 상태의 주문 목록
-     */
-    List<Order> findByStatus(Order.OrderStatus status);
-
-    /**
-     * 사용자별 특정 상태 주문 조회
-     * 
-     * @param userId 사용자 ID
-     * @param status 주문 상태
-     * @return 해당 조건의 주문 목록
-     */
-    List<Order> findByUserIdAndStatus(Long userId, Order.OrderStatus status);
 }
