@@ -10,6 +10,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -19,6 +21,7 @@ import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.common.test.IntegrationTestBase;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
 import kr.hhplus.be.server.order.dto.OrderItemRequest;
+import kr.hhplus.be.server.order.dto.OrderResponse;
 import kr.hhplus.be.server.order.repository.OrderRepository;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
@@ -278,19 +281,36 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
                 }
 
                 // When: 주문 목록 조회
-                ResponseEntity<CommonResponse> response = restTemplate.getForEntity(
-                                "/api/v1/orders/users/{userId}",
-                                CommonResponse.class,
-                                userId);
+                ResponseEntity<CommonResponse<List<OrderResponse>>> response = restTemplate.exchange(
+                                "/api/v1/orders/users/" + userId, HttpMethod.GET, null,
+                                new ParameterizedTypeReference<CommonResponse<List<OrderResponse>>>() {});
 
-                // Then
+                // Then: 응답에 이 사용자의 주문 2건이 있다 (저장소 재조회가 아니라 API 응답으로 확인)
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-                assertThat(response.getBody()).isNotNull();
-                assertThat(response.getBody().isSuccess()).isTrue();
+                List<OrderResponse> orders = response.getBody().getData();
+                assertThat(orders).extracting(OrderResponse::orderId).containsExactlyInAnyOrderElementsOf(createdOrderIds);
+                assertThat(orders).allSatisfy(order -> assertThat(order.userId()).isEqualTo(userId));
 
-                // DB 검증 - 2개의 주문이 있어야 함
-                var orders = orderRepository.findByUserIdOrderByCreatedAtDesc(userId);
-                assertThat(orders).hasSize(2);
+                // 주문 상세 조회: 목록의 주문을 하나 골라 같은 내용을 돌려주는지
+                OrderResponse summary = orders.get(0);
+                ResponseEntity<CommonResponse<OrderResponse>> detail = restTemplate.exchange(
+                                "/api/v1/orders/" + summary.orderId(), HttpMethod.GET, null,
+                                new ParameterizedTypeReference<CommonResponse<OrderResponse>>() {});
+                assertThat(detail.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(detail.getBody().getData().orderNumber()).isEqualTo(summary.orderNumber());
+                assertThat(detail.getBody().getData().finalAmount()).isEqualByComparingTo(summary.finalAmount());
+                assertThat(detail.getBody().getData().items()).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("존재하지 않는 주문을 조회하면 404를 받는다")
+        void 존재하지_않는_주문_조회() {
+                ResponseEntity<CommonResponse<OrderResponse>> response = restTemplate.exchange(
+                                "/api/v1/orders/99999999", HttpMethod.GET, null,
+                                new ParameterizedTypeReference<CommonResponse<OrderResponse>>() {});
+
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+                assertThat(response.getBody().getError().getCode()).isEqualTo("ORDER_NOT_FOUND");
         }
 
         @Test
