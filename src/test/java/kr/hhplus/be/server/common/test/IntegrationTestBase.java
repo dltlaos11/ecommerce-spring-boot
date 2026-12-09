@@ -1,65 +1,32 @@
 package kr.hhplus.be.server.common.test;
 
-import org.springframework.context.annotation.Import;
-
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
-import java.time.Duration;
-import java.util.Map;
-
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import jakarta.persistence.EntityManager;
+import kr.hhplus.be.server.config.TestcontainersConfiguration;
 
 /**
- * 통합 테스트 기본 클래스 - 개선된 버전
- * 
- * 개선사항:
- * - 더 상세한 디버깅 정보 제공
- * - TestContainers 안정성 향상
- * - 에러 진단 기능 강화
+ * HTTP 통합 테스트 기본 클래스 (실제 서버를 무작위 포트로 띄우고 TestRestTemplate으로 호출)
+ *
+ * 컨테이너(MySQL·Redis)는 TestcontainersConfiguration 하나가 띄운다.
+ * 과거에는 이 클래스가 MySQL을 따로 하나 더 띄우고 연결 정보를 덮어써서, 테스트 클래스마다 MySQL이 2개씩 떴다.
+ * 컨테이너가 많을수록 호스트 포트도 많이 쓰는데, 원인을 확정하지 못한 일시 실패(Redis 포트에 HTTP 서버가 응답)가
+ * 이 클래스를 상속한 테스트에서만 두 번 나와 정리했다. 실패 시에는 포트 정보를 남긴다(logContainerStatus).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
-@Testcontainers
-@TestPropertySource(properties = {
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.sql.init.mode=never",
-        "spring.jpa.defer-datasource-initialization=false",
-        "logging.level.org.testcontainers=INFO",
-        "logging.level.org.springframework.web=DEBUG", // 웹 관련 디버깅 활성화
-        "logging.level.org.springframework.boot.web=DEBUG" // 부트 웹 디버깅 활성화
-})
 public abstract class IntegrationTestBase {
-
-    @Container
-    protected static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0")
-            .withDatabaseName("testdb")
-            .withUsername("test")
-            .withPassword("test")
-            .withCommand(
-                    "--default-authentication-plugin=mysql_native_password",
-                    "--character-set-server=utf8mb4",
-                    "--collation-server=utf8mb4_unicode_ci",
-                    "--skip-ssl",
-                    "--disable-log-bin")
-            .withStartupTimeout(Duration.ofMinutes(5)) // 타임아웃 증가
-            .withConnectTimeoutSeconds(300)
-            .withEnv("MYSQL_ROOT_PASSWORD", "root")
-            .withEnv("MYSQL_ROOT_HOST", "%")
-            .withReuse(true); // 재사용 활성화로 속도 향상
 
     @Autowired
     protected TestRestTemplate restTemplate;
@@ -67,151 +34,28 @@ public abstract class IntegrationTestBase {
     @Autowired
     protected EntityManager entityManager;
 
-    /**
-     * Spring Boot에 MySQL 연결 정보 동적 주입
-     */
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        // 기본 데이터소스 설정
-        registry.add("spring.datasource.url", mysql::getJdbcUrl);
-        registry.add("spring.datasource.username", mysql::getUsername);
-        registry.add("spring.datasource.password", mysql::getPassword);
-        registry.add("spring.datasource.driver-class-name", () -> "com.mysql.cj.jdbc.Driver");
+    @Autowired
+    private MySQLContainer<?> mysqlContainer;
 
-        // HikariCP 연결 풀 안정성 설정 - 테스트 환경에 최적화
-        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "3");
-        registry.add("spring.datasource.hikari.minimum-idle", () -> "1");
-        registry.add("spring.datasource.hikari.connection-timeout", () -> "60000"); // 60초로 증가
-        registry.add("spring.datasource.hikari.idle-timeout", () -> "600000");
-        registry.add("spring.datasource.hikari.max-lifetime", () -> "1200000");
-        registry.add("spring.datasource.hikari.validation-timeout", () -> "30000");
-        registry.add("spring.datasource.hikari.initialization-fail-timeout", () -> "60000");
-        registry.add("spring.datasource.hikari.connection-test-query", () -> "SELECT 1");
+    @Autowired
+    @Qualifier("redisContainer")
+    private GenericContainer<?> redisContainer;
 
-        // JPA/Hibernate 설정
-        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
-        registry.add("spring.jpa.show-sql", () -> "false"); // 성능을 위해 false
-        registry.add("spring.jpa.properties.hibernate.dialect", () -> "org.hibernate.dialect.MySQLDialect");
-        registry.add("spring.jpa.properties.hibernate.format_sql", () -> "false");
-        registry.add("spring.jpa.properties.hibernate.hbm2ddl.auto", () -> "create-drop");
-        registry.add("spring.sql.init.mode", () -> "never"); // 중복 초기화 방지
-
-        // 개선된 로깅
-        System.out.println("🔧 TestContainers Configuration Applied:");
-        System.out.println("   JDBC URL: " + mysql.getJdbcUrl());
-        System.out.println("   Database: " + mysql.getDatabaseName());
-        System.out.println("   Username: " + mysql.getUsername());
-    }
-
-    @BeforeAll
-    static void beforeAll() {
-        System.out.println("🚀 Starting Integration Test Environment...");
-
-        try {
-            if (!mysql.isRunning()) {
-                System.out.println("🔄 Starting MySQL container...");
-                mysql.start();
-                
-                // 컨테이너 완전 시작 대기
-                Thread.sleep(5000);
-                
-                // 연결 테스트
-                waitForDatabaseReady();
-            }
-
-            if (!mysql.isRunning()) {
-                throw new IllegalStateException("❌ MySQL 컨테이너 시작 실패!");
-            }
-
-            System.out.println("✅ MySQL Container Ready:");
-            System.out.println("   🔗 JDBC URL: " + mysql.getJdbcUrl());
-            System.out.println("   📦 Container ID: " + mysql.getContainerId());
-            System.out.println("   🚀 Startup Time: " + mysql.getStartupAttempts() + " attempts");
-            
-        } catch (Exception e) {
-            System.err.println("❌ MySQL 컨테이너 초기화 실패: " + e.getMessage());
-            throw new RuntimeException("TestContainer 초기화 실패", e);
-        }
-    }
-    
-    /**
-     * 데이터베이스 준비 상태 대기
-     */
-    private static void waitForDatabaseReady() {
-        System.out.println("🔍 Waiting for database to be ready...");
-        
-        int maxAttempts = 30;
-        int attempt = 0;
-        
-        while (attempt < maxAttempts) {
-            try {
-                attempt++;
-                
-                // 간단한 연결 테스트
-                String jdbcUrl = mysql.getJdbcUrl();
-                System.out.println("🔗 Testing connection attempt " + attempt + ": " + jdbcUrl);
-                
-                // 컨테이너가 완전히 준비될 때까지 대기
-                if (mysql.isRunning()) {
-                    Thread.sleep(2000); // 2초 추가 대기
-                    System.out.println("✅ Database ready!");
-                    return;
-                }
-                
-                Thread.sleep(2000);
-                
-            } catch (Exception e) {
-                System.out.println("⏳ Database not ready yet, attempt " + attempt + "/" + maxAttempts);
-                if (attempt >= maxAttempts) {
-                    throw new RuntimeException("Database failed to be ready after " + maxAttempts + " attempts", e);
-                }
-                try {
-                    Thread.sleep(2000);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    throw new RuntimeException("Interrupted while waiting for database", ie);
-                }
-            }
-        }
-    }
+    @LocalServerPort
+    private int serverPort;
 
     @BeforeEach
     void setUp() {
         verifyTestEnvironment();
     }
 
-    /**
-     * 테스트 환경 검증 - 개선된 버전
-     */
     protected void verifyTestEnvironment() {
-        if (!mysql.isRunning()) {
-            throw new IllegalStateException("❌ MySQL 컨테이너가 실행되지 않았습니다.");
-        }
-
-        // 추가 검증
-        try {
-            // RestTemplate이 정상 주입되었는지 확인
-            if (restTemplate == null) {
-                throw new IllegalStateException("❌ TestRestTemplate이 주입되지 않았습니다.");
-            }
-
-            // EntityManager 확인
-            if (entityManager == null) {
-                throw new IllegalStateException("❌ EntityManager가 주입되지 않았습니다.");
-            }
-
-            System.out.println("✅ Test Environment Verified");
-
-        } catch (Exception e) {
-            System.err.println("❌ Test Environment Verification Failed: " + e.getMessage());
+        if (!mysqlContainer.isRunning() || !redisContainer.isRunning()) {
             logContainerStatus();
-            throw e;
+            throw new IllegalStateException("테스트 컨테이너가 실행 중이 아닙니다.");
         }
     }
 
-    /**
-     * 테스트용 고유 ID 생성
-     */
     protected Long generateUniqueUserId() {
         return System.currentTimeMillis() % 100000 + 1000;
     }
@@ -221,101 +65,33 @@ public abstract class IntegrationTestBase {
     }
 
     /**
-     * 즉시 DB 반영 (트랜잭션 문제 해결용)
+     * 테스트 트랜잭션 안에서 쓴 내용을 DB에 내보내고 1차 캐시를 비운다.
+     *
+     * 트랜잭션이 없으면(클래스에 @Transactional이 없는 테스트) 저장소의 save가 이미 각자 커밋했으므로 내보낼 것이 없다.
+     * 과거 구현은 이 경우 flush의 TransactionRequiredException을 try/catch로 삼켜, 매번 실패하는데도 드러나지 않았다.
      */
     protected void flushAndClear() {
-        try {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
             entityManager.flush();
             entityManager.clear();
-            System.out.println("💾 EntityManager flush & clear completed");
-        } catch (Exception e) {
-            System.err.println("❌ EntityManager flush & clear failed: " + e.getMessage());
         }
     }
 
     /**
-     * 컨테이너 상태 로깅 - 개선된 버전
+     * 컨테이너와 서버 포트를 남긴다. 포트가 겹치면 여기서 바로 보인다.
      */
     protected void logContainerStatus() {
-        System.out.println("=== TestContainers Status ===");
-        System.out.println("🔍 Running: " + mysql.isRunning());
-        System.out.println("🔍 Container ID: " + mysql.getContainerId());
-
-        try {
-            System.out.println("🔍 JDBC URL: " + mysql.getJdbcUrl());
-            System.out.println("🔍 Mapped Port: " + mysql.getMappedPort(3306));
-            System.out.println("🔍 Host Port: " + mysql.getHost() + ":" + mysql.getFirstMappedPort());
-
-            // 추가 진단 정보
-            System.out.println("🔍 Database Name: " + mysql.getDatabaseName());
-            System.out.println("🔍 Username: " + mysql.getUsername());
-            System.out.println("🔍 Container State: " + mysql.getContainerInfo().getState().getStatus());
-
-        } catch (Exception e) {
-            System.err.println("❌ Status Error: " + e.getMessage());
-        }
-
-        if (!mysql.isRunning()) {
-            try {
-                System.out.println("=== Container Logs ===");
-                System.out.println(mysql.getLogs());
-            } catch (Exception e) {
-                System.err.println("❌ 로그 조회 실패: " + e.getMessage());
-            }
-        }
+        System.err.println("=== 테스트 환경 ===");
+        System.err.println("서버 포트: " + serverPort);
+        System.err.println("MySQL: running=" + mysqlContainer.isRunning()
+                + ", " + (mysqlContainer.isRunning() ? mysqlContainer.getJdbcUrl() : "-"));
+        System.err.println("Redis: running=" + redisContainer.isRunning()
+                + ", " + (redisContainer.isRunning()
+                        ? redisContainer.getHost() + ":" + redisContainer.getMappedPort(6379) : "-"));
     }
 
-    /**
-     * 테스트 실패 시 디버깅 - 개선된 버전
-     */
     protected void debugTestFailure(String testName, Exception e) {
-        System.err.println("❌ Test Failed: " + testName);
-        System.err.println("📍 Error: " + e.getMessage());
-        System.err.println("📍 Error Type: " + e.getClass().getSimpleName());
-
+        System.err.println("테스트 실패: " + testName + " - " + e.getClass().getSimpleName() + ": " + e.getMessage());
         logContainerStatus();
-
-        // 스택 트레이스의 핵심 부분만 출력
-        if (e.getCause() != null) {
-            System.err.println("📍 Root Cause: " + e.getCause().getMessage());
-        }
-
-        // RestTemplate 상태 확인
-        if (restTemplate != null) {
-            System.out.println("🔍 RestTemplate URI: " + restTemplate.getRootUri());
-        } else {
-            System.err.println("❌ RestTemplate is null");
-        }
-
-        // Spring Boot 애플리케이션 상태 확인
-        try {
-            var healthResponse = restTemplate.getForEntity("/actuator/health", String.class);
-            System.out.println("🔍 App Health Status: " + healthResponse.getStatusCode());
-        } catch (Exception healthEx) {
-            System.err.println("❌ App Health Check Failed: " + healthEx.getMessage());
-        }
-    }
-
-    /**
-     * API 엔드포인트 존재 여부 확인
-     */
-    protected void checkApiEndpoints() {
-        System.out.println("=== API Endpoints Check ===");
-
-        String[] endpoints = {
-                "/actuator/health",
-                "/api/v1/products",
-                "/api/v1/coupons/available",
-                "/api/v1/orders"
-        };
-
-        for (String endpoint : endpoints) {
-            try {
-                var response = restTemplate.getForEntity(endpoint, String.class);
-                System.out.println("✅ " + endpoint + " -> " + response.getStatusCode());
-            } catch (Exception e) {
-                System.err.println("❌ " + endpoint + " -> " + e.getMessage());
-            }
-        }
     }
 }

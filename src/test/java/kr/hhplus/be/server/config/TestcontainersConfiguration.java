@@ -26,13 +26,45 @@ public class TestcontainersConfiguration {
                 .withReuse(true);
     }
 
+    /**
+     * Redis 컨테이너를 띄우고, 매핑된 포트에서 실제로 Redis가 응답하는지(PING → +PONG) 확인한다.
+     *
+     * 원인을 확정하지 못한 일시 실패가 두 번 있었다: Redisson이 Redis 포트로 연결했는데 HTTP 서버가 "400 Bad Request"로
+     * 응답했다. 같은 포트 번호를 다른 프로세스(직전 테스트 JVM의 웹 서버로 추정)가 쥐고 있던 것으로 보인다.
+     * Redis가 아닌 것이 응답하면 컨테이너를 내리고 새 포트로 다시 띄운다(최대 3번). 그래도 안 되면 원인이 보이게 실패한다.
+     */
     @Bean
     @ServiceConnection("redis")
     GenericContainer<?> redisContainer() {
-        return new GenericContainer<>(DockerImageName.parse("redis:7.2.4-alpine"))
-                .withExposedPorts(6379)
-                .withCommand("redis-server --appendonly no")
-                .withReuse(true);
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7.2.4-alpine"))
+                    .withExposedPorts(6379)
+                    .withCommand("redis-server --appendonly no")
+                    .withReuse(true);
+            redis.start();
+            String reply = ping(redis.getHost(), redis.getMappedPort(6379));
+            if ("+PONG".equals(reply)) {
+                return redis;
+            }
+            System.err.printf("Redis 포트 %d에서 Redis가 아닌 응답(%s) - 포트 충돌로 보고 컨테이너를 다시 띄웁니다 (%d/3)%n",
+                    redis.getMappedPort(6379), reply, attempt);
+            redis.stop();
+        }
+        throw new IllegalStateException("Redis 컨테이너의 매핑 포트에서 3번 연속 Redis가 아닌 서버가 응답했습니다 (포트 충돌)");
+    }
+
+    private static String ping(String host, int port) {
+        try (java.net.Socket socket = new java.net.Socket()) {
+            socket.connect(new java.net.InetSocketAddress(host, port), 2000);
+            socket.setSoTimeout(2000);
+            socket.getOutputStream().write("PING\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            String line = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    socket.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII)).readLine();
+            return line == null ? "(응답 없음)" : line;
+        } catch (java.io.IOException e) {
+            return "(연결 실패: " + e.getMessage() + ")";
+        }
     }
 
     /**
