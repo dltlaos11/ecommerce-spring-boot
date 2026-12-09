@@ -19,9 +19,9 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * 마이그레이션 스크립트 검증
  *
- * 다른 테스트는 컨텍스트마다 빈 스키마가 필요해 create-drop을 쓴다. 그래서 운영 경로
- * (Flyway가 스키마를 만들고 Hibernate는 validate만)는 이 테스트가 따로 확인한다.
- * 빈 MySQL에 db/migration을 적용한 뒤 컨텍스트가 뜨면, 엔티티와 스크립트가 일치한다는 뜻이다.
+ * 모든 통합 테스트가 운영과 같은 경로(Flyway가 스키마를 만들고 Hibernate는 validate만)로 뜬다.
+ * 이 테스트는 그중 가장 작은 단위(JPA만)로 "빈 DB에 마이그레이션 → validate 통과"와,
+ * 엔티티에 선언하지 않아도 스크립트에 있어야 하는 유니크 제약을 명시적으로 확인한다.
  */
 @DataJpaTest(properties = {
         "spring.flyway.enabled=true",

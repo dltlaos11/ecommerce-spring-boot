@@ -1,10 +1,12 @@
 spring:
   # DataSource는 TestContainers에서 동적으로 설정됨
 
-  # JPA 설정
+  # 스키마는 운영과 같이 Flyway(db/migration)가 만들고, Hibernate는 엔티티와 맞는지 검사만 한다 (application.yml과 동일).
+  # 과거에는 create-drop이었다. Flyway도 켜져 있어서 Flyway가 만든 테이블을 Hibernate가 지우고 엔티티 기준으로 다시 만들었고,
+  # 테스트는 마이그레이션이 아니라 엔티티 기준 스키마에서 돌았다. 클래스마다 JVM·컨테이너를 새로 띄우므로(forkEvery=1) 빈 DB에서 시작한다.
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      ddl-auto: validate
     properties:
       hibernate:
         dialect: org.hibernate.dialect.MySQLDialect
@@ -12,8 +14,6 @@ spring:
         format_sql: false
         jdbc:
           time_zone: UTC
-        hbm2ddl:
-          auto: create-drop
     show-sql: false
     defer-datasource-initialization: false
 
