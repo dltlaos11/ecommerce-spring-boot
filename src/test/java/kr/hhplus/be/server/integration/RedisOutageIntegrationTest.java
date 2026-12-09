@@ -17,11 +17,14 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 
+import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
+import kr.hhplus.be.server.common.lock.DistributedLockException;
 import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import kr.hhplus.be.server.order.application.CreateOrderCommand;
 import kr.hhplus.be.server.order.application.CreateOrderUseCase;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
 import kr.hhplus.be.server.order.dto.OrderItemRequest;
+import kr.hhplus.be.server.order.repository.OrderRepository;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
 import kr.hhplus.be.server.product.service.ProductService;
@@ -52,6 +55,10 @@ class RedisOutageIntegrationTest {
     private ProductRepository productRepository;
     @Autowired
     private CreateOrderUseCase createOrderUseCase;
+    @Autowired
+    private UserBalanceRepository userBalanceRepository;
+    @Autowired
+    private OrderRepository orderRepository;
     @Autowired
     private TransactionTemplate transactionTemplate;
     @Autowired
@@ -128,9 +135,15 @@ class RedisOutageIntegrationTest {
         long start = System.currentTimeMillis();
         assertThatThrownBy(() -> createOrderUseCase.execute(new CreateOrderCommand(
                 new CreateOrderRequest(userId, List.of(new OrderItemRequest(product.getId(), 1)), null))))
-                .satisfies(e -> log.info("Redis 장애 중 주문 실패: {}ms, {}: {}",
-                        System.currentTimeMillis() - start, e.getClass().getSimpleName(), e.getMessage()));
+                // 응답 없음(tryLock 타임아웃)이든 연결 끊김(RedisException)이든 같은 예외(503)로 맞춘다
+                .isInstanceOf(DistributedLockException.class)
+                .satisfies(e -> log.info("Redis 장애 중 주문 실패: {}ms, {}",
+                        System.currentTimeMillis() - start, e.getMessage()));
 
+        // 락보다 먼저 일어나는 일은 없다: 재고·잔액·주문 모두 그대로
         assertThat(productRepository.findById(product.getId()).orElseThrow().getStockQuantity()).isEqualTo(10);
+        assertThat(userBalanceRepository.findByUserId(userId).orElseThrow().getBalance())
+                .isEqualByComparingTo("100000");
+        assertThat(orderRepository.findByUserIdOrderByCreatedAtDesc(userId)).isEmpty();
     }
 }

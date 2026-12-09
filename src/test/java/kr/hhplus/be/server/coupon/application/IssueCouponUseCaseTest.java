@@ -2,19 +2,24 @@ package kr.hhplus.be.server.coupon.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.dto.IssuedCouponResponse;
 import kr.hhplus.be.server.coupon.exception.CouponAlreadyIssuedException;
 import kr.hhplus.be.server.coupon.exception.CouponExhaustedException;
@@ -22,104 +27,73 @@ import kr.hhplus.be.server.coupon.service.CouponService;
 
 /**
  * IssueCouponUseCase 단위 테스트
- * 
- * 테스트 전략:
- * - 단일 비즈니스 요구사항 "사용자가 선착순 쿠폰을 발급받는다" 검증
- * - CouponService에 올바른 위임 확인
- * - 예외 상황 처리 검증
- * 
- * 핵심 비즈니스 규칙:
- * - 중복 발급 방지
- * - 선착순 수량 제한
- * - 트랜잭션 내에서 일관성 보장
+ *
+ * 이 UseCase의 일은 "발급(여러 쓰기)을 한 트랜잭션으로 묶는 것"이다. 발급 규칙(중복·소진·만료)은 CouponServiceTest가,
+ * 선착순 동시성은 통합 테스트가 검증한다. 여기서는 트랜잭션 매니저를 mock으로 두고 커밋/롤백이 맞게 일어나는지 본다.
+ *
+ * 과거에는 "선착순 처리여야 한다"는 테스트가 있었지만, 첫 번째 호출은 성공·두 번째는 소진으로 mock을 설정하고
+ * 그대로 확인할 뿐이라 선착순과는 무관했다.
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("IssueCouponUseCase 단위 테스트")
 class IssueCouponUseCaseTest {
 
+    private static final Long COUPON_ID = 1L;
+    private static final Long USER_ID = 1L;
+
     @Mock
     private CouponService couponService;
 
-    @org.mockito.Spy
-    private org.springframework.transaction.support.TransactionTemplate transactionTemplate =
-            new org.springframework.transaction.support.TransactionTemplate(
-                    org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class));
+    @Mock
+    private PlatformTransactionManager transactionManager;
 
-    @InjectMocks
     private IssueCouponUseCase issueCouponUseCase;
 
-    @Test
-    @DisplayName("쿠폰 발급 성공 - 유효한 쿠폰으로 발급할 때 CouponService에 올바르게 위임한다")
-    void 쿠폰발급_성공() {
-        // Given
-        Long couponId = 1L;
-        Long userId = 1L;
-
-        IssuedCouponResponse expectedResponse = new IssuedCouponResponse(
-                123L, // userCouponId
-                couponId, // couponId
-                userId, // userId
-                "신규 가입 쿠폰", // couponName
-                "FIXED", // discountType
-                new BigDecimal("5000"), // discountValue
-                new BigDecimal("5000"), // maxDiscountAmount
-                new BigDecimal("30000"), // minimumOrderAmount
-                LocalDateTime.now().plusDays(30), // expiredAt
-                LocalDateTime.now(), // issuedAt
-                "AVAILABLE" // status
-        );
-
-        when(couponService.issueCoupon(couponId, userId)).thenReturn(expectedResponse);
-
-        // When
-        IssuedCouponResponse response = issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId));
-
-        // Then
-        assertThat(response).isNotNull();
-        assertThat(response.couponId()).isEqualTo(couponId);
-        assertThat(response.userId()).isEqualTo(userId);
-        assertThat(response.couponName()).isEqualTo("신규 가입 쿠폰");
-        assertThat(response.status()).isEqualTo("AVAILABLE");
-        assertThat(response.userCouponId()).isNotNull();
-
-        // CouponService에 정확한 파라미터로 위임했는지 검증
-        verify(couponService).issueCoupon(couponId, userId);
+    @BeforeEach
+    void setUp() {
+        issueCouponUseCase = new IssueCouponUseCase(couponService, new TransactionTemplate(transactionManager));
     }
 
     @Test
-    @DisplayName("쿠폰 발급 실패 - 중복 발급 시 예외를 전파한다")
-    void 쿠폰발급_실패_중복발급() {
-        // Given
-        Long couponId = 1L;
-        Long userId = 1L;
+    @DisplayName("발급에 성공하면 트랜잭션을 커밋하고 서비스의 결과를 돌려준다")
+    void 발급_성공_시_커밋() {
+        IssuedCouponResponse issued = new IssuedCouponResponse(
+                123L, COUPON_ID, USER_ID, "신규 가입 쿠폰", "FIXED",
+                new BigDecimal("5000"), new BigDecimal("5000"), new BigDecimal("30000"),
+                LocalDateTime.now().plusDays(30), LocalDateTime.now(), "AVAILABLE");
+        when(couponService.issueCoupon(COUPON_ID, USER_ID)).thenReturn(issued);
 
-        when(couponService.issueCoupon(couponId, userId))
-                .thenThrow(new CouponAlreadyIssuedException(
-                        kr.hhplus.be.server.common.exception.ErrorCode.COUPON_ALREADY_ISSUED));
+        IssuedCouponResponse response = issueCouponUseCase.execute(new IssueCouponCommand(COUPON_ID, USER_ID));
 
-        // When & Then
-        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId)))
+        assertThat(response).isSameAs(issued);
+        verify(transactionManager).commit(any());
+        verify(transactionManager, never()).rollback(any());
+    }
+
+    @Test
+    @DisplayName("중복 발급이면 트랜잭션을 롤백하고 예외를 그대로 전한다")
+    void 중복_발급_시_롤백() {
+        when(couponService.issueCoupon(COUPON_ID, USER_ID))
+                .thenThrow(new CouponAlreadyIssuedException(ErrorCode.COUPON_ALREADY_ISSUED));
+
+        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(COUPON_ID, USER_ID)))
                 .isInstanceOf(CouponAlreadyIssuedException.class);
 
-        verify(couponService).issueCoupon(couponId, userId);
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
     }
 
     @Test
-    @DisplayName("쿠폰 발급 실패 - 쿠폰 소진 시 예외를 전파한다")
-    void 쿠폰발급_실패_쿠폰소진() {
-        // Given
-        Long couponId = 1L;
-        Long userId = 1L;
+    @DisplayName("쿠폰이 소진됐으면 트랜잭션을 롤백하고 예외를 그대로 전한다")
+    void 소진_시_롤백() {
+        when(couponService.issueCoupon(COUPON_ID, USER_ID))
+                .thenThrow(new CouponExhaustedException(ErrorCode.COUPON_EXHAUSTED));
 
-        when(couponService.issueCoupon(couponId, userId))
-                .thenThrow(new CouponExhaustedException(
-                        kr.hhplus.be.server.common.exception.ErrorCode.COUPON_EXHAUSTED));
-
-        // When & Then
-        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId)))
+        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(COUPON_ID, USER_ID)))
                 .isInstanceOf(CouponExhaustedException.class);
 
-        verify(couponService).issueCoupon(couponId, userId);
+        verify(transactionManager).rollback(any());
+        verify(transactionManager, never()).commit(any());
     }
 
     @Test
@@ -205,38 +179,5 @@ class IssueCouponUseCaseTest {
         // Then: 메서드 시그니처가 올바른지 확인 (락 키를 제공하는 커맨드를 받는다)
         assertThat(executeMethod.getReturnType()).isEqualTo(IssuedCouponResponse.class);
         assertThat(executeMethod.getParameterTypes()).containsExactly(IssueCouponCommand.class);
-    }
-
-    @Test
-    @DisplayName("비즈니스 로직 검증 - 쿠폰 발급은 선착순 처리여야 한다")
-    void 비즈니스로직_선착순처리_검증() {
-        // Given: 여러 사용자가 동시에 같은 쿠폰 발급 시도
-        Long couponId = 1L;
-        Long userId1 = 1L;
-        Long userId2 = 2L;
-
-        // 첫 번째 사용자는 성공
-        IssuedCouponResponse successResponse = new IssuedCouponResponse(
-                123L, couponId, userId1, "선착순 쿠폰", "FIXED",
-                new BigDecimal("10000"), new BigDecimal("10000"),
-                new BigDecimal("50000"), LocalDateTime.now().plusDays(7),
-                LocalDateTime.now(), "AVAILABLE");
-        when(couponService.issueCoupon(couponId, userId1)).thenReturn(successResponse);
-
-        // 두 번째 사용자는 소진으로 실패
-        when(couponService.issueCoupon(couponId, userId2))
-                .thenThrow(new CouponExhaustedException(
-                        kr.hhplus.be.server.common.exception.ErrorCode.COUPON_EXHAUSTED));
-
-        // When & Then: 첫 번째는 성공, 두 번째는 실패
-        var result1 = issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId1));
-        assertThat(result1.userId()).isEqualTo(userId1);
-
-        assertThatThrownBy(() -> issueCouponUseCase.execute(new IssueCouponCommand(couponId, userId2)))
-                .isInstanceOf(CouponExhaustedException.class);
-
-        // Both calls should be delegated to service
-        verify(couponService).issueCoupon(couponId, userId1);
-        verify(couponService).issueCoupon(couponId, userId2);
     }
 }

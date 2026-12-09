@@ -18,17 +18,11 @@ import kr.hhplus.be.server.coupon.service.CouponService;
 
 /**
  * ValidateCouponUseCase 단위 테스트
- * 
- * 테스트 전략:
- * - 단일 비즈니스 요구사항 "시스템이 쿠폰 사용 가능 여부를 검증한다" 검증
- * - CouponService에 올바른 위임 확인
- * - 할인 금액 계산 결과 검증
- * 
- * 핵심 비즈니스 규칙:
- * - 최소 주문 금액 검증
- * - 쿠폰 사용 가능 상태 확인
- * - 정확한 할인 금액 계산
- * - ReadOnly 트랜잭션으로 조회만 수행
+ *
+ * 이 UseCase는 CouponService에 그대로 위임한다. 할인 계산은 CouponTest(도메인)와 CouponServiceTest가 검증한다.
+ *
+ * 과거에는 성공·최소 금액 미달·미보유·정률/정액 계산을 여기서도 "검증"했지만, 서비스를 mock으로 바꾸고 mock이 돌려준
+ * 숫자를 다시 확인할 뿐이라 계산이 틀려도 통과했다. 정액 할인·최대 할인 상한은 실제로 아무 데서도 검증되지 않고 있었다.
  */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ValidateCouponUseCase 단위 테스트")
@@ -41,104 +35,18 @@ class ValidateCouponUseCaseTest {
         private ValidateCouponUseCase validateCouponUseCase;
 
         @Test
-        @DisplayName("쿠폰 검증 성공 - 사용 가능한 쿠폰으로 검증할 때 할인 금액을 계산한다")
-        void 쿠폰검증_성공() {
-                // Given
+        @DisplayName("서비스에 같은 인자로 위임하고 그 결과를 그대로 돌려준다")
+        void 서비스에_위임한다() {
                 Long userId = 1L;
-                Long couponId = 1L;
+                Long couponId = 2L;
                 BigDecimal orderAmount = new BigDecimal("150000");
+                CouponValidationResponse validation = new CouponValidationResponse(
+                                couponId, userId, true, new BigDecimal("15000"), new BigDecimal("135000"), null);
+                when(couponService.validateAndCalculateDiscount(userId, couponId, orderAmount)).thenReturn(validation);
 
-                CouponValidationResponse expectedResponse = new CouponValidationResponse(
-                                couponId, // couponId
-                                userId, // userId
-                                true, // usable
-                                new BigDecimal("15000"), // discountAmount (10% 할인)
-                                new BigDecimal("135000"), // finalAmount
-                                null // reason (사용 가능하므로 null)
-                );
-
-                when(couponService.validateAndCalculateDiscount(userId, couponId, orderAmount))
-                                .thenReturn(expectedResponse);
-
-                // When
                 CouponValidationResponse response = validateCouponUseCase.execute(userId, couponId, orderAmount);
 
-                // Then
-                assertThat(response).isNotNull();
-                assertThat(response.couponId()).isEqualTo(couponId);
-                assertThat(response.userId()).isEqualTo(userId);
-                assertThat(response.usable()).isTrue();
-                assertThat(response.discountAmount()).isEqualByComparingTo(new BigDecimal("15000"));
-                assertThat(response.finalAmount()).isEqualByComparingTo(new BigDecimal("135000"));
-                assertThat(response.reason()).isNull();
-
-                // CouponService에 정확한 파라미터로 위임했는지 검증
-                verify(couponService).validateAndCalculateDiscount(userId, couponId, orderAmount);
-        }
-
-        @Test
-        @DisplayName("쿠폰 검증 실패 - 최소 주문 금액 미달 시 사용 불가 응답한다")
-        void 쿠폰검증_실패_최소주문금액미달() {
-                // Given
-                Long userId = 1L;
-                Long couponId = 1L;
-                BigDecimal orderAmount = new BigDecimal("50000"); // 최소 주문 금액 미달
-
-                CouponValidationResponse expectedResponse = new CouponValidationResponse(
-                                couponId, // couponId
-                                userId, // userId
-                                false, // usable
-                                BigDecimal.ZERO, // discountAmount
-                                orderAmount, // finalAmount (할인 없음)
-                                "최소 주문 금액 100,000원 이상이어야 합니다." // reason
-                );
-
-                when(couponService.validateAndCalculateDiscount(userId, couponId, orderAmount))
-                                .thenReturn(expectedResponse);
-
-                // When
-                CouponValidationResponse response = validateCouponUseCase.execute(userId, couponId, orderAmount);
-
-                // Then
-                assertThat(response).isNotNull();
-                assertThat(response.usable()).isFalse();
-                assertThat(response.discountAmount()).isEqualByComparingTo(BigDecimal.ZERO);
-                assertThat(response.finalAmount()).isEqualByComparingTo(orderAmount);
-                assertThat(response.reason()).contains("최소 주문 금액");
-
-                verify(couponService).validateAndCalculateDiscount(userId, couponId, orderAmount);
-        }
-
-        @Test
-        @DisplayName("쿠폰 검증 실패 - 보유하지 않은 쿠폰으로 검증할 때 사용 불가 응답한다")
-        void 쿠폰검증_실패_보유하지않은쿠폰() {
-                // Given
-                Long userId = 1L;
-                Long couponId = 999L; // 보유하지 않은 쿠폰
-                BigDecimal orderAmount = new BigDecimal("150000");
-
-                CouponValidationResponse expectedResponse = new CouponValidationResponse(
-                                couponId, // couponId
-                                userId, // userId
-                                false, // usable
-                                BigDecimal.ZERO, // discountAmount
-                                orderAmount, // finalAmount (할인 없음)
-                                "보유하지 않은 쿠폰입니다." // reason
-                );
-
-                when(couponService.validateAndCalculateDiscount(userId, couponId, orderAmount))
-                                .thenReturn(expectedResponse);
-
-                // When
-                CouponValidationResponse response = validateCouponUseCase.execute(userId, couponId, orderAmount);
-
-                // Then
-                assertThat(response).isNotNull();
-                assertThat(response.usable()).isFalse();
-                assertThat(response.discountAmount()).isEqualByComparingTo(BigDecimal.ZERO);
-                assertThat(response.finalAmount()).isEqualByComparingTo(orderAmount);
-                assertThat(response.reason()).contains("보유하지 않은");
-
+                assertThat(response).isSameAs(validation);
                 verify(couponService).validateAndCalculateDiscount(userId, couponId, orderAmount);
         }
 
@@ -215,52 +123,5 @@ class ValidateCouponUseCaseTest {
                 assertThat(executeMethod.getReturnType()).isEqualTo(CouponValidationResponse.class);
                 assertThat(executeMethod.getParameterTypes())
                                 .containsExactly(Long.class, Long.class, BigDecimal.class);
-        }
-
-        @Test
-        @DisplayName("할인 금액 계산 검증 - 정률/정액 할인이 올바르게 계산된다")
-        void 할인금액계산_검증() {
-                // Given: 정률 할인 (10%)
-                Long userId = 1L;
-                Long couponId = 1L;
-                BigDecimal orderAmount = new BigDecimal("200000");
-
-                CouponValidationResponse percentageResponse = new CouponValidationResponse(
-                                couponId, userId, true,
-                                new BigDecimal("20000"), // 200,000 * 10% = 20,000
-                                new BigDecimal("180000"), // 200,000 - 20,000 = 180,000
-                                null);
-
-                when(couponService.validateAndCalculateDiscount(userId, couponId, orderAmount))
-                                .thenReturn(percentageResponse);
-
-                // When
-                CouponValidationResponse response = validateCouponUseCase.execute(userId, couponId, orderAmount);
-
-                // Then: 정률 할인이 올바르게 적용되었는지 검증
-                assertThat(response.discountAmount()).isEqualByComparingTo(new BigDecimal("20000"));
-                assertThat(response.finalAmount()).isEqualByComparingTo(new BigDecimal("180000"));
-
-                // Given: 정액 할인 (5000원)
-                Long fixedCouponId = 2L;
-                CouponValidationResponse fixedResponse = new CouponValidationResponse(
-                                fixedCouponId, userId, true,
-                                new BigDecimal("5000"), // 정액 5000원 할인
-                                new BigDecimal("195000"), // 200,000 - 5,000 = 195,000
-                                null);
-
-                when(couponService.validateAndCalculateDiscount(userId, fixedCouponId, orderAmount))
-                                .thenReturn(fixedResponse);
-
-                // When
-                CouponValidationResponse fixedResult = validateCouponUseCase.execute(userId, fixedCouponId,
-                                orderAmount);
-
-                // Then: 정액 할인이 올바르게 적용되었는지 검증
-                assertThat(fixedResult.discountAmount()).isEqualByComparingTo(new BigDecimal("5000"));
-                assertThat(fixedResult.finalAmount()).isEqualByComparingTo(new BigDecimal("195000"));
-
-                verify(couponService).validateAndCalculateDiscount(userId, couponId, orderAmount);
-                verify(couponService).validateAndCalculateDiscount(userId, fixedCouponId, orderAmount);
         }
 }
