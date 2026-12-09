@@ -93,9 +93,10 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
         BalanceResponse result = balanceService.getUserBalance(userId);
         BigDecimal expected = chargeAmount.multiply(new BigDecimal(successCount.get()));
         
+        // 같은 사용자의 충전은 락을 기다려 순서대로 처리되므로 전부 성공해야 한다
+        // (과거 "성공 > 0"만 봐서 락 대기 시간 초과로 충전이 빠져도 통과했다)
+        assertThat(successCount.get()).isEqualTo(concurrentUsers);
         assertThat(result.balance()).isEqualByComparingTo(expected);
-        assertThat(successCount.get()).isGreaterThan(0); // 적어도 일부는 성공해야 함
-        assertThat(successCount.get() + failCount.get()).isEqualTo(concurrentUsers);
         
         log.info("분산락 테스트 결과 - 성공: {}, 실패: {}", successCount.get(), failCount.get());
     }
@@ -130,8 +131,10 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
 
         // Then
         ProductResponse finalProduct = productService.getProduct(productId);
-        assertThat(successCount.get()).isGreaterThan(0); // 전부 실패해도 통과하는 것을 막는다
-        assertThat(initialStock - successCount.get()).isEqualTo(finalProduct.stockQuantity());
+        // 주문 수(최대 8)가 재고보다 적으니 전부 성공해야 한다 (과거 "성공 > 0"만 확인)
+        assertThat(initialStock).isGreaterThanOrEqualTo(concurrentOrders);
+        assertThat(successCount.get()).isEqualTo(concurrentOrders);
+        assertThat(finalProduct.stockQuantity()).isEqualTo(initialStock - concurrentOrders);
     }
 
     @Test
@@ -163,8 +166,12 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
         CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
 
         // Then - 발급된 쿠폰 수가 가용 수량을 초과하지 않음을 검증
-        assertThat(successCount.get()).isLessThanOrEqualTo(availableQuantity);
-        assertThat(successCount.get()).isGreaterThan(0);
+        // 서로 다른 사용자라 남은 수량만큼 정확히 발급돼야 하고, DB 발급 수량도 그만큼 늘어야 한다
+        // (과거 "0 < 성공 ≤ 남은 수량"만 봐서 19건이 엉뚱한 이유로 실패해도 통과했다)
+        int expectedIssued = Math.min(concurrentRequests, availableQuantity);
+        assertThat(successCount.get()).isEqualTo(expectedIssued);
+        AvailableCouponResponse after = couponService.getCoupon(couponId);
+        assertThat(after.remainingQuantity()).isEqualTo(availableQuantity - expectedIssued);
     }
 
     private void setupTestData() {

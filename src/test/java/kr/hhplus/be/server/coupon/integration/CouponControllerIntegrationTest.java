@@ -40,6 +40,16 @@ class CouponControllerIntegrationTest extends IntegrationTestBase {
     @Autowired
     private UserCouponRepository userCouponRepository;
 
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
+    private org.springframework.transaction.support.TransactionTemplate newTransaction() {
+        org.springframework.transaction.support.TransactionTemplate template =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template;
+    }
+
     @Test
     @DisplayName("사용자가 현재 발급 가능한 쿠폰 목록을 조회할 수 있다")
     void 사용자가_현재_발급_가능한_쿠폰_목록을_조회할_수_있다() {
@@ -165,16 +175,8 @@ class CouponControllerIntegrationTest extends IntegrationTestBase {
                 CommonResponse.class,
                 savedCoupon.getId());
         
-        // 첫 번째 발급 성공 확인
+        // 첫 번째 발급 성공 확인 (HTTP 요청은 서버 쪽 트랜잭션으로 이미 커밋됐다)
         assertThat(firstResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        
-        // 트랜잭션 완료 대기
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        flushAndClear(); // 첫 번째 발급 완료 후 DB 반영
 
         // When: 같은 쿠폰 재발급 시도
         ResponseEntity<CommonResponse> response = restTemplate.postForEntity(
@@ -183,21 +185,18 @@ class CouponControllerIntegrationTest extends IntegrationTestBase {
                 CommonResponse.class,
                 savedCoupon.getId());
 
-        // Then: 첫 번째 발급이 성공했다면, 두 번째는 중복 발급으로 실패해야 함
-        // 하지만 트랜잭션 격리로 인해 중복 검증이 제대로 동작하지 않을 수 있음
-        // 따라서 HTTP 응답 상태만으로 검증하거나, 더 관대하게 검증
-        
-        if (response.getStatusCode() == HttpStatus.CONFLICT) {
-            // 중복 발급 에러가 정상적으로 발생한 경우
-            assertThat(response.getBody().isSuccess()).isFalse();
-            System.out.println("✅ 중복 발급 방지 정상 동작");
-        } else if (response.getStatusCode() == HttpStatus.CREATED) {
-            // 트랜잭션 격리로 인해 중복 검증이 실패한 경우도 허용
-            System.out.println("⚠️ 트랜잭션 격리로 인해 중복 발급이 허용됨 (통합테스트 환경의 한계)");
-        } else {
-            // 예상치 못한 응답
-            throw new AssertionError("예상치 못한 응답: " + response.getStatusCode());
-        }
+        // Then: 두 번째는 중복 발급으로 409, DB에는 한 장만 있어야 한다.
+        // 과거에는 "트랜잭션 격리 때문에 중복 검증이 안 될 수 있다"며 201도 허용해, 중복 방지가 깨져도 통과했다.
+        // 두 HTTP 요청은 서버에서 각자 트랜잭션으로 커밋되므로 두 번째 요청은 첫 번째 발급을 본다.
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().isSuccess()).isFalse();
+
+        // 이 테스트 메서드는 클래스의 @Transactional 안에서 돌아 시작 시점 스냅샷을 본다.
+        // HTTP 요청이 커밋한 행을 보려면 새 트랜잭션으로 읽어야 한다.
+        long issuedRows = newTransaction().execute(status -> userCouponRepository.findByUserId(userId).stream()
+                .filter(userCoupon -> userCoupon.getCouponId().equals(savedCoupon.getId()))
+                .count());
+        assertThat(issuedRows).isEqualTo(1);
     }
 
     @Test

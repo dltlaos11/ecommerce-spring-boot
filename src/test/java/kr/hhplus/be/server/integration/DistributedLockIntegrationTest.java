@@ -99,6 +99,7 @@ class DistributedLockIntegrationTest {
         CountDownLatch countDownLatch = new CountDownLatch(threadCount);
         AtomicInteger successCount = new AtomicInteger();
         AtomicInteger failCount = new AtomicInteger();
+        java.util.Queue<String> failureTypes = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
         // 테스트용 사용자들 미리 생성 (Setter 사용 금지 원칙 준수)
         testDataHelper.createMultipleUserBalances(threadCount, BigDecimal.valueOf(100000));
@@ -122,6 +123,7 @@ class DistributedLockIntegrationTest {
 
                 } catch (Exception e) {
                     failCount.incrementAndGet();
+                    failureTypes.add(e.getClass().getSimpleName());
                     log.debug("주문 실패: {}", e.getMessage());
                 } finally {
                     countDownLatch.countDown();
@@ -129,18 +131,17 @@ class DistributedLockIntegrationTest {
             });
         }
 
-        countDownLatch.await();
+        assertThat(countDownLatch.await(60, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        executorService.shutdown();
 
-        // Then
+        // Then: 재고 100개를 5개씩이면 정확히 20건 성공, 10건은 재고 부족으로 실패, 재고 0
+        // 과거에는 "재고 = 100 - 성공×5, 성공 ≤ 20, 실패 > 0"만 봐서, 30건이 전부 다른 이유로 실패해도 통과했다.
         Product updatedProduct = productRepository.findById(testProduct.getId()).orElseThrow();
-
-        // 성공한 주문만큼 재고가 차감되어야 함
-        int expectedRemainingStock = 100 - (successCount.get() * orderQuantity);
-        assertThat(updatedProduct.getStockQuantity()).isEqualTo(expectedRemainingStock);
-
-        // 전체 주문 수량이 재고를 초과하므로 일부는 실패해야 함
-        assertThat(successCount.get()).isLessThanOrEqualTo(20); // 100 / 5 = 20
-        assertThat(failCount.get()).isGreaterThan(0);
+        assertThat(successCount.get()).isEqualTo(20);
+        assertThat(failCount.get()).isEqualTo(10);
+        assertThat(updatedProduct.getStockQuantity()).isZero();
+        // 실패는 모두 재고 부족이어야 한다 (락 대기 시간 초과 같은 다른 실패가 섞이면 안 됨)
+        assertThat(failureTypes).containsOnly("InsufficientStockException");
 
         log.info("주문 처리 결과 - 성공: {}, 실패: {}, 남은 재고: {}",
                 successCount.get(), failCount.get(), updatedProduct.getStockQuantity());
