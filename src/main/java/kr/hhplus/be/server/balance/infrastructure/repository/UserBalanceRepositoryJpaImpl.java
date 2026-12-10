@@ -73,12 +73,4 @@ public class UserBalanceRepositoryJpaImpl implements UserBalanceRepository {
         // 변환 로직 없이 직접 저장
         return jpaRepository.save(userBalance);
     }
-
-    // saveWithHistory / deductBalanceWithTransaction 제거
-    // - 비즈니스 단위의 트랜잭션은 BalanceService에서 @Transactional로 관리
-
-    @Override
-    public void delete(UserBalance userBalance) {
-        jpaRepository.delete(userBalance);
-    }
 }

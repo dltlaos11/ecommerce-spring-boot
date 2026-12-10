@@ -49,7 +49,6 @@ class ApplicationVerificationTest {
         Product found = productRepository.findById(saved.getId()).orElseThrow();
         assertThat(found.getCreatedAt()).isNotNull();
         assertThat(found.getUpdatedAt()).isNotNull();
-        productRepository.delete(found);
     }
 
     @Test

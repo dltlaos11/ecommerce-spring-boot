@@ -43,9 +43,4 @@ public class OrderRepositoryJpaImpl implements OrderRepository {
         // 변환 로직 없이 직접 저장
         return jpaRepository.save(order);
     }
-
-    @Override
-    public void delete(Order order) {
-        jpaRepository.delete(order);
-    }
 }

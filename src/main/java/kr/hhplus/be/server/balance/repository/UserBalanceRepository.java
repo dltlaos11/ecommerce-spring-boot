@@ -53,12 +53,6 @@ public interface UserBalanceRepository {
      */
     Optional<UserBalance> increaseBalance(Long userId, java.math.BigDecimal amount, java.math.BigDecimal maxBalance);
 
-    // saveWithHistory / deductBalanceWithTransaction 제거
-    // - 여러 쓰기를 묶는 트랜잭션 경계는 Service 레이어에서 관리
-    // - 저장소는 단일 작업 단위의 CRUD만 책임진다
-
-    /**
-     * 테스트 데이터 정리용 (운영 코드에서는 호출하지 않음)
-     */
-    void delete(UserBalance userBalance);
+    // 여러 쓰기를 묶는 트랜잭션 경계는 진입점(UseCase·컨슈머)이 TransactionTemplate으로 관리한다 (ArchitectureTest가 강제).
+    // 저장소는 단일 작업만 책임진다. 삭제 메서드는 두지 않는다: 이력·주문이 user_id로 참조한다 (FK 없이 ID 참조)
 }

@@ -5,8 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
 import java.util.List;
 
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,53 +44,6 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
         @Autowired
         private OrderRepository orderRepository;
 
-        // 테스트에서 생성한 데이터들을 추적
-        private List<Long> createdUserIds = new java.util.ArrayList<>();
-        private List<Long> createdProductIds = new java.util.ArrayList<>();
-        private List<Long> createdOrderIds = new java.util.ArrayList<>();
-
-        @BeforeEach
-        void setUp() {
-                try {
-                        verifyTestEnvironment();
-                        createdUserIds.clear();
-                        createdProductIds.clear();
-                        createdOrderIds.clear();
-                        System.out.println("🧪 Order Integration Test Setup Completed");
-                } catch (Exception e) {
-                        debugTestFailure("setUp", e);
-                        throw e;
-                }
-        }
-
-        @AfterEach
-        void tearDown() {
-                // 테스트에서 생성한 데이터들 정리
-                try {
-                        // 주문 삭제
-                        for (Long orderId : createdOrderIds) {
-                                orderRepository.findById(orderId).ifPresent(orderRepository::delete);
-                        }
-                        
-                        // 상품 삭제
-                        for (Long productId : createdProductIds) {
-                                productRepository.findById(productId).ifPresent(productRepository::delete);
-                        }
-                        
-                        // 사용자 잔액 삭제
-                        for (Long userId : createdUserIds) {
-                                userBalanceRepository.findByUserId(userId).ifPresent(userBalanceRepository::delete);
-                        }
-                        
-                        createdUserIds.clear();
-                        createdProductIds.clear();
-                        createdOrderIds.clear();
-                        System.out.println("🧹 Order test cleanup completed");
-                } catch (Exception e) {
-                        System.err.println("⚠️ Order cleanup failed: " + e.getMessage());
-                }
-        }
-
         @Test
         @DisplayName("사용자가 상품을 선택하여 주문을 완료할 수 있다")
         void 사용자가_상품을_선택하여_주문을_완료할_수_있다() {
@@ -105,12 +56,10 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
                 UserBalance userBalance = new UserBalance(userId);
                 userBalance.charge(chargeAmount);
                 userBalanceRepository.save(userBalance);
-                createdUserIds.add(userId);
 
                 // 상품 생성
                 Product product = new Product(generateUniqueProductName("테스트노트북"), productPrice, 10);
                 Product savedProduct = productRepository.save(product);
-                createdProductIds.add(savedProduct.getId());
                 
                 flushAndClear();
 
@@ -146,9 +95,7 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
                 var orders = orderRepository.findByUserIdOrderByCreatedAtDesc(userId);
                 assertThat(orders).hasSize(1);
                 assertThat(orders.get(0).getFinalAmount()).isEqualByComparingTo(new BigDecimal("100000"));
-                
-                // 생성된 주문 ID 추가
-                createdOrderIds.add(orders.get(0).getId());
+
         }
 
         @Test
@@ -161,12 +108,10 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
                 UserBalance userBalance = new UserBalance(userId);
                 userBalance.charge(new BigDecimal("200000"));
                 userBalanceRepository.save(userBalance);
-                createdUserIds.add(userId);
 
                 // 재고 1개만 있는 상품
                 Product product = new Product(generateUniqueProductName("재고부족상품"), new BigDecimal("50000"), 1);
                 Product savedProduct = productRepository.save(product);
-                createdProductIds.add(savedProduct.getId());
                 
                 flushAndClear();
 
@@ -205,12 +150,10 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
                 UserBalance userBalance = new UserBalance(userId);
                 userBalance.charge(new BigDecimal("30000"));
                 userBalanceRepository.save(userBalance);
-                createdUserIds.add(userId);
 
                 // 50000원 상품
                 Product product = new Product(generateUniqueProductName("고가상품"), new BigDecimal("50000"), 10);
                 Product savedProduct = productRepository.save(product);
-                createdProductIds.add(savedProduct.getId());
                 
                 flushAndClear();
 
@@ -248,15 +191,12 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
                 UserBalance userBalance = new UserBalance(userId);
                 userBalance.charge(new BigDecimal("200000"));
                 userBalanceRepository.save(userBalance);
-                createdUserIds.add(userId);
 
                 // 상품들 생성
                 Product product1 = new Product(generateUniqueProductName("상품1"), new BigDecimal("30000"), 10);
                 Product product2 = new Product(generateUniqueProductName("상품2"), new BigDecimal("40000"), 10);
                 Product savedProduct1 = productRepository.save(product1);
                 Product savedProduct2 = productRepository.save(product2);
-                createdProductIds.add(savedProduct1.getId());
-                createdProductIds.add(savedProduct2.getId());
                 
                 flushAndClear();
 
@@ -274,11 +214,10 @@ class OrderControllerIntegrationTest extends IntegrationTestBase {
                 assertThat(orderResponse1.getStatusCode()).isEqualTo(HttpStatus.CREATED);
                 assertThat(orderResponse2.getStatusCode()).isEqualTo(HttpStatus.CREATED);
                 
-                // 생성된 주문들을 DB에서 찾아서 추적 리스트에 추가
-                var createdOrders = orderRepository.findByUserIdOrderByCreatedAtDesc(userId);
-                for (var order : createdOrders) {
-                        createdOrderIds.add(order.getId());
-                }
+                // 생성된 주문 ID (응답과 비교할 기준)
+                List<Long> createdOrderIds = orderRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                                .map(order -> order.getId())
+                                .toList();
 
                 // When: 주문 목록 조회
                 ResponseEntity<CommonResponse<List<OrderResponse>>> response = restTemplate.exchange(

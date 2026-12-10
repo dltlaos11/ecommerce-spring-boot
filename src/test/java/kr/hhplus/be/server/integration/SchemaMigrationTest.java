@@ -1,6 +1,7 @@
 package kr.hhplus.be.server.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -62,5 +64,40 @@ class SchemaMigrationTest {
                 "idx_user_balances_user_id",   // 사용자당 잔액 행 하나
                 "idx_payments_order_id",       // 주문당 결제 하나
                 "idx_orders_order_number");
+    }
+
+    @Test
+    @DisplayName("깨지면 안 되는 불변식이 CHECK 제약으로 만들어진다")
+    void 불변식_CHECK_제약이_존재한다() {
+        List<String> checks = jdbcTemplate.queryForList("""
+                select constraint_name from information_schema.check_constraints
+                where constraint_schema = database()
+                """, String.class);
+
+        assertThat(checks).contains(
+                "chk_products_stock_non_negative",
+                "chk_products_price_non_negative",
+                "chk_user_balances_non_negative",
+                "chk_coupons_issued_within_total",
+                "chk_order_items_quantity_positive");
+    }
+
+    @Test
+    @DisplayName("애플리케이션의 조건을 거치지 않은 UPDATE도 재고·잔액을 음수로 만들 수 없다")
+    void CHECK_제약은_조건_없는_UPDATE도_거부한다() {
+        jdbcTemplate.update("insert into products (name, price, stock_quantity, created_at, updated_at) "
+                + "values ('재고1', 1000, 1, now(6), now(6))");
+        jdbcTemplate.update("insert into user_balances (user_id, balance, created_at, updated_at) "
+                + "values (1, 500, now(6), now(6))");
+
+        // 운영 코드의 조건부 UPDATE("stock_quantity >= ?")를 빼고 바로 깎는 경로를 흉내 낸다
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "update products set stock_quantity = stock_quantity - 2 where name = '재고1'"))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("chk_products_stock_non_negative");
+        assertThatThrownBy(() -> jdbcTemplate.update(
+                "update user_balances set balance = balance - 1000 where user_id = 1"))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("chk_user_balances_non_negative");
     }
 }

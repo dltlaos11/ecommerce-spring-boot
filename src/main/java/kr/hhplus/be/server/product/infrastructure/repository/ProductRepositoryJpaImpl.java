@@ -79,9 +79,4 @@ public class ProductRepositoryJpaImpl implements ProductRepository {
     public List<Product> findByStockQuantityGreaterThan(Integer quantity) {
         return jpaRepository.findByStockQuantityGreaterThan(quantity);
     }
-
-    @Override
-    public void delete(Product product) {
-        jpaRepository.delete(product);
-    }
 }

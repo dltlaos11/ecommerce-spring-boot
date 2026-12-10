@@ -15,9 +15,9 @@ import kr.hhplus.be.server.order.domain.Order;
  * - 테스트 시 Mock으로 쉽게 대체 가능
  * 
  * 책임:
- * - 주문 CRUD 기본 연산
- * - 사용자별 주문 목록 조회
- * - 주문 번호 기반 조회
+ * - 주문 저장·조회, 사용자별 주문 목록 조회, 주문 번호 기반 조회
+ *
+ * 삭제 메서드는 두지 않는다. 주문 항목·결제가 order_id로 참조한다 (FK 없이 ID 참조).
  */
 public interface OrderRepository {
 
@@ -44,9 +44,4 @@ public interface OrderRepository {
      * @return 저장된 주문 (ID가 할당된 상태)
      */
     Order save(Order order);
-
-    /**
-     * 테스트 데이터 정리용 (운영 코드에서는 호출하지 않음)
-     */
-    void delete(Order order);
 }

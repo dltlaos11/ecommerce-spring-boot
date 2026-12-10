@@ -3,10 +3,8 @@ package kr.hhplus.be.server.product.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,14 +41,6 @@ class ImprovedProductControllerIntegrationTest extends IntegrationTestBase {
 
     @Autowired
     private ProductRepository productRepository;
-
-    private final List<Long> createdProductIds = new ArrayList<>();
-
-    @AfterEach
-    void tearDown() {
-        createdProductIds.forEach(id -> productRepository.findById(id).ifPresent(productRepository::delete));
-        createdProductIds.clear();
-    }
 
     @Test
     @DisplayName("사용자가 현재 판매 중인 모든 상품을 볼 수 있다")
@@ -165,9 +155,7 @@ class ImprovedProductControllerIntegrationTest extends IntegrationTestBase {
     }
 
     private Product save(String name, String price, int stock) {
-        Product saved = productRepository.save(new Product(name, new BigDecimal(price), stock));
-        createdProductIds.add(saved.getId());
-        return saved;
+        return productRepository.save(new Product(name, new BigDecimal(price), stock));
     }
 
     private <T> ResponseEntity<CommonResponse<T>> get(String url, ParameterizedTypeReference<CommonResponse<T>> type) {
