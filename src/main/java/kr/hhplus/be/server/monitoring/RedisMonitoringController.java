@@ -1,5 +1,14 @@
 package kr.hhplus.be.server.monitoring;
 
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import org.springframework.data.redis.connection.RedisClusterConnection;
+import org.springframework.data.redis.connection.RedisClusterNode;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -24,8 +33,7 @@ import java.util.Set;
 @Tag(name = "Redis 모니터링", description = """
         검증·디버깅용 Redis 상태 조회 API. 운영 노출은 권장하지 않습니다.
 
-        ⚠️ 내부적으로 `KEYS` 명령을 사용합니다 (O(N), 전체 키 공간 순회).
-        키가 많은 환경에서는 Redis를 블로킹시킬 수 있으므로 로컬 검증 용도로만 사용하세요.
+        키 조회는 `KEYS` 대신 `SCAN`으로 나눠 순회합니다. 그래도 전체 키를 훑는 일이라 운영에서 자주 호출하지 마세요.
         """)
 public class RedisMonitoringController {
 
@@ -50,7 +58,7 @@ public class RedisMonitoringController {
     public Map<String, Object> getActiveLocks() {
         // Redisson 락 키는 ecommerce:coupon:issue:*, ecommerce:user:*, ecommerce:product:* 형식이다 (LockKeys).
         // 과거 "ecommerce:lock:*"로 스캔해 실제 락이 하나도 잡히지 않았다.
-        Set<String> lockKeys = cacheRedisTemplate.keys("ecommerce:*");
+        Set<String> lockKeys = scanKeys("ecommerce:*");
         
         Map<String, Object> result = new HashMap<>();
         Map<String, Object> locks = new HashMap<>();
@@ -90,7 +98,7 @@ public class RedisMonitoringController {
         Map<String, Object> result = new HashMap<>();
         
         // 상품 캐시 통계
-        Set<String> productCacheKeys = cacheRedisTemplate.keys("products::*");
+        Set<String> productCacheKeys = scanKeys("products::*");
         result.put("productCacheCount", productCacheKeys != null ? productCacheKeys.size() : 0);
         result.put("timestamp", LocalDateTime.now());
         
@@ -124,7 +132,7 @@ public class RedisMonitoringController {
         };
         
         for (String pattern : patterns) {
-            Set<String> keys = cacheRedisTemplate.keys(pattern);
+            Set<String> keys = scanKeys(pattern);
             keyPatterns.put(pattern, keys != null ? keys.size() : 0);
         }
         
@@ -176,7 +184,7 @@ public class RedisMonitoringController {
             """)
     public Map<String, Object> cleanupTestData() {
         // 테스트 키들 정리
-        Set<String> testKeys = cacheRedisTemplate.keys("*test*");
+        Set<String> testKeys = scanKeys("*test*");
         if (testKeys != null && !testKeys.isEmpty()) {
             cacheRedisTemplate.delete(testKeys);
         }
@@ -186,5 +194,35 @@ public class RedisMonitoringController {
             "deletedKeys", testKeys != null ? testKeys.size() : 0,
             "timestamp", LocalDateTime.now()
         );
+    }
+
+    /**
+     * 패턴에 맞는 키를 SCAN으로 모은다 (클러스터면 마스터 노드마다)
+     *
+     * 과거에는 KEYS를 썼다. Redis는 명령을 한 번에 하나씩 처리하므로, KEYS가 키 전체를 훑는 동안 다른 요청
+     * (락·캐시·선착순)이 모두 멈춘다. SCAN은 커서로 조금씩 나눠 훑어 그 사이에 다른 명령이 끼어들 수 있다.
+     * 클러스터에서는 키가 노드마다 흩어져 있어 노드별로 SCAN해야 한다 (레플리카는 마스터와 같은 키라 제외).
+     */
+    private Set<String> scanKeys(String pattern) {
+        ScanOptions options = ScanOptions.scanOptions().match(pattern).count(1000).build();
+        Set<String> keys = new HashSet<>();
+        RedisConnectionFactory factory = cacheRedisTemplate.getRequiredConnectionFactory();
+
+        if (factory instanceof LettuceConnectionFactory lettuce && lettuce.isClusterAware()) {
+            try (RedisClusterConnection cluster = factory.getClusterConnection()) {
+                for (RedisClusterNode master : cluster.clusterGetMasterReplicaMap().keySet()) {
+                    try (Cursor<byte[]> cursor = cluster.scan(master, options)) {
+                        cursor.forEachRemaining(key -> keys.add(new String(key, StandardCharsets.UTF_8)));
+                    }
+                }
+            }
+            return keys;
+        }
+
+        try (RedisConnection connection = factory.getConnection();
+                Cursor<byte[]> cursor = connection.keyCommands().scan(options)) {
+            cursor.forEachRemaining(key -> keys.add(new String(key, StandardCharsets.UTF_8)));
+        }
+        return keys;
     }
 }

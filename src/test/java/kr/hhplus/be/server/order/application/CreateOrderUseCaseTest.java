@@ -13,6 +13,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -81,6 +82,7 @@ class CreateOrderUseCaseTest {
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-001", userId,
                 new BigDecimal("100000"), BigDecimal.ZERO, new BigDecimal("100000"));
         when(orderService.createOrderWithProductInfo(
+                anyString(),
                 eq(request),
                 eq(new BigDecimal("100000")),
                 eq(BigDecimal.ZERO),
@@ -99,9 +101,12 @@ class CreateOrderUseCaseTest {
 
         // 워크플로우 검증 - 각 단계별 호출 확인
         verify(productService).getProduct(1L); // 상품 정보는 한 번만 조회하고 재고 거절·금액 계산·주문 저장에 재사용
-        verify(balanceService).deductBalance(eq(userId), eq(new BigDecimal("100000")), anyString());
+        // 결제 이력과 주문이 같은 주문 번호를 쓴다 (과거에는 결제 이력에 TEMP_{사용자}_{시각}이 남았다)
+        ArgumentCaptor<String> paidOrderNumber = ArgumentCaptor.forClass(String.class);
+        verify(balanceService).deductBalance(eq(userId), eq(new BigDecimal("100000")), paidOrderNumber.capture());
+        assertThat(paidOrderNumber.getValue()).startsWith("ORD-");
         verify(productService).reduceStock(1L, 2);
-        verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any());
+        verify(orderService).createOrderWithProductInfo(eq(paidOrderNumber.getValue()), any(), any(), any(), any(), any());
 
         // 쿠폰 서비스는 호출되지 않아야 함
         verifyNoInteractions(couponService);
@@ -135,6 +140,7 @@ class CreateOrderUseCaseTest {
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-002", userId,
                 new BigDecimal("150000"), new BigDecimal("15000"), new BigDecimal("135000"));
         when(orderService.createOrderWithProductInfo(
+                anyString(),
                 eq(request),
                 eq(new BigDecimal("150000")),
                 eq(new BigDecimal("15000")),
@@ -154,7 +160,7 @@ class CreateOrderUseCaseTest {
         verify(couponService).validateAndCalculateDiscount(userId, couponId, new BigDecimal("150000"));
         verify(balanceService).deductBalance(eq(userId), eq(new BigDecimal("135000")), anyString());
         verify(couponService).useCoupon(userId, couponId, new BigDecimal("150000"));
-        verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any());
+        verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -269,7 +275,7 @@ class CreateOrderUseCaseTest {
 
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-003", userId,
                 new BigDecimal("110000"), BigDecimal.ZERO, new BigDecimal("110000"));
-        when(orderService.createOrderWithProductInfo(any(), any(), any(), any(), any()))
+        when(orderService.createOrderWithProductInfo(any(), any(), any(), any(), any(), any()))
                 .thenReturn(expectedResponse);
 
         // When
@@ -300,7 +306,7 @@ class CreateOrderUseCaseTest {
 
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-004", 1L,
                 new BigDecimal("50000"), BigDecimal.ZERO, new BigDecimal("50000"));
-        when(orderService.createOrderWithProductInfo(any(), any(), any(), any(), any()))
+        when(orderService.createOrderWithProductInfo(any(), any(), any(), any(), any(), any()))
                 .thenReturn(expectedResponse);
 
         // When
@@ -319,7 +325,7 @@ class CreateOrderUseCaseTest {
         inOrder.verify(productService).reduceStock(1L, 1);
 
         // 4. 주문 생성
-        inOrder.verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any());
+        inOrder.verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any(), any());
     }
 
     // ==================== 테스트 헬퍼 메서드들 ====================

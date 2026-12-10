@@ -12,6 +12,7 @@ import kr.hhplus.be.server.common.annotation.UseCase;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.common.lock.DistributedLock;
 import kr.hhplus.be.server.coupon.service.CouponService;
+import kr.hhplus.be.server.order.domain.Order;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
 import kr.hhplus.be.server.order.dto.OrderItemRequest;
 import kr.hhplus.be.server.order.dto.OrderResponse;
@@ -85,10 +86,12 @@ public class CreateOrderUseCase {
             log.debug("최종 결제 금액: {}", finalAmount);
 
             // ── 쓰기 (하나의 트랜잭션, DB 작업만) ──
+            // 결제 이력과 주문이 같은 주문 번호를 쓰도록 저장 전에 만든다
+            String orderNumber = Order.newOrderNumber();
             BigDecimal discount = discountAmount;
             OrderResponse orderResponse = transactionTemplate.execute(status -> {
                 // 5️⃣ 잔액 결제 처리
-                processPayment(request.userId(), finalAmount);
+                processPayment(request.userId(), finalAmount, orderNumber);
 
                 // 6️⃣ 재고 차감 처리
                 deductProductStock(request.items());
@@ -100,7 +103,7 @@ public class CreateOrderUseCase {
 
                 // 8️⃣ 주문 생성 (상품 정보 포함) + Outbox 기록
                 return orderService.createOrderWithProductInfo(
-                        request, totalAmount, discount, finalAmount, productInfoMap);
+                        orderNumber, request, totalAmount, discount, finalAmount, productInfoMap);
             });
 
             log.info("주문 생성 완료: 주문번호 = {}, 최종금액 = {}",
@@ -163,11 +166,9 @@ public class CreateOrderUseCase {
     /**
      * 4단계: 잔액 결제 처리
      */
-    private void processPayment(Long userId, BigDecimal amount) {
+    private void processPayment(Long userId, BigDecimal amount, String orderNumber) {
         // 잔액 확인은 원자적 차감("잔액이 충분할 때만 빼라")이 한다. 따로 먼저 조회하지 않는다.
-        // 잔액 차감 (주문 ID는 아직 생성되지 않아서 임시 ID 사용)
-        String tempOrderId = "TEMP_" + userId + "_" + System.currentTimeMillis();
-        balanceService.deductBalance(userId, amount, tempOrderId);
+        balanceService.deductBalance(userId, amount, orderNumber);
     }
 
     /**

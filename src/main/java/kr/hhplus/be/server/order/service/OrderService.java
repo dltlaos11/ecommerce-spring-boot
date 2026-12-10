@@ -2,11 +2,9 @@ package kr.hhplus.be.server.order.service;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -45,36 +43,33 @@ public class OrderService {
         private final ApplicationEventPublisher eventPublisher;
         private final OutboxEventRecorder outboxEventRecorder;
 
-        public OrderResponse createOrderWithProductInfo(CreateOrderRequest request, BigDecimal totalAmount,
+        public OrderResponse createOrderWithProductInfo(String orderNumber, CreateOrderRequest request, BigDecimal totalAmount,
                         BigDecimal discountAmount, BigDecimal finalAmount,
                         java.util.Map<Long, ProductResponse> productInfoMap) {
                 log.info("📝 주문 생성 처리 (상품정보포함): userId = {}, 총액 = {}, 최종액 = {}",
                                 request.userId(), totalAmount, finalAmount);
 
-                // 1. 주문 번호 생성
-                String orderNumber = generateOrderNumber();
-
-                // 2. 주문 생성 - 결제·재고·쿠폰은 이미 같은 트랜잭션에서 처리됐으므로 완료 상태로 한 번에 저장한다.
+                // 1. 주문 생성 (주문 번호는 결제 이력과 같은 번호를 UseCase가 먼저 만들어 넘긴다) - 결제·재고·쿠폰은 이미 같은 트랜잭션에서 처리됐으므로 완료 상태로 한 번에 저장한다.
                 // 과거에는 PENDING으로 INSERT한 뒤 complete()로 바꿔 같은 행을 바로 UPDATE했다.
                 Order order = new Order(orderNumber, request.userId(), totalAmount,
                                 discountAmount, finalAmount, request.couponId());
                 order.complete();
                 Order savedOrder = orderRepository.save(order);
 
-                // 3. 주문 항목들 생성 (미리 조회된 상품 정보 사용)
+                // 2. 주문 항목들 생성 (미리 조회된 상품 정보 사용)
                 List<OrderItem> orderItems = createOrderItemsWithProductInfo(savedOrder, request.items(),
                                 productInfoMap);
 
-                // 4. 결제 정보 생성
+                // 3. 결제 정보 생성
                 Payment payment = new Payment(savedOrder.getId(), request.userId(),
                                 finalAmount, Payment.PaymentMethod.BALANCE);
                 payment.complete(); // 잔액 결제는 즉시 완료
                 paymentRepository.save(payment);
 
-                // 5. 주문 완료 이벤트 발행 (랭킹 시스템용)
+                // 4. 주문 완료 이벤트 발행 (랭킹 시스템용)
                 publishOrderCompletedEvents(savedOrder, orderItems);
                 
-                // 6. 데이터 플랫폼 전송 이벤트를 Outbox에 기록 (주문과 같은 트랜잭션, 발행은 OutboxRelay)
+                // 5. 데이터 플랫폼 전송 이벤트를 Outbox에 기록 (주문과 같은 트랜잭션, 발행은 OutboxRelay)
                 publishOrderDataPlatformEvent(savedOrder, orderItems);
 
                 log.info("✅ 주문 생성 완료: 주문번호 = {}, ID = {}", orderNumber, savedOrder.getId());
@@ -153,14 +148,6 @@ public class OrderService {
                                 .toList();
         }
 
-        /**
-         * 주문 번호 생성
-         */
-        private String generateOrderNumber() {
-                String datePrefix = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-                String randomSuffix = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-                return String.format("ORD-%s-%s", datePrefix, randomSuffix);
-        }
 
         /**
          * Order와 OrderItem을 OrderResponse DTO로 변환

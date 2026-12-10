@@ -108,12 +108,12 @@ class OrderServiceTest {
 
         // When
         OrderResponse response = orderService.createOrderWithProductInfo(
-                request, totalAmount, discountAmount, finalAmount, productInfoMap);
+                "ORD-20261210-TEST0001", request, totalAmount, discountAmount, finalAmount, productInfoMap);
 
         // Then
         assertThat(response).isNotNull();
         assertThat(response.orderId()).isEqualTo(1L);
-        assertThat(response.orderNumber()).startsWith("ORD-");
+        assertThat(response.orderNumber()).isEqualTo("ORD-20261210-TEST0001"); // UseCase가 넘긴 번호 그대로 저장
         assertThat(response.userId()).isEqualTo(userId);
         assertThat(response.totalAmount()).isEqualByComparingTo(totalAmount);
         assertThat(response.discountAmount()).isEqualByComparingTo(discountAmount);
@@ -229,7 +229,7 @@ class OrderServiceTest {
 
         // When
         OrderResponse response = orderService.createOrderWithProductInfo(
-                request, new BigDecimal("100000"), BigDecimal.ZERO, new BigDecimal("100000"), productInfoMap);
+                "ORD-20261210-TEST0001", request, new BigDecimal("100000"), BigDecimal.ZERO, new BigDecimal("100000"), productInfoMap);
 
         // Then
         assertThat(response.items()).hasSize(1);
@@ -262,7 +262,7 @@ class OrderServiceTest {
 
         // When
         orderService.createOrderWithProductInfo(
-                request, new BigDecimal("50000"), BigDecimal.ZERO, new BigDecimal("50000"), productInfoMap);
+                "ORD-20261210-TEST0001", request, new BigDecimal("50000"), BigDecimal.ZERO, new BigDecimal("50000"), productInfoMap);
 
         // Then
         verify(paymentRepository).save(any(Payment.class));
