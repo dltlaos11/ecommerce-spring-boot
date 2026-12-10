@@ -54,9 +54,11 @@ public class OrderService {
                 // 1. 주문 번호 생성
                 String orderNumber = generateOrderNumber();
 
-                // 2. 주문 생성
+                // 2. 주문 생성 - 결제·재고·쿠폰은 이미 같은 트랜잭션에서 처리됐으므로 완료 상태로 한 번에 저장한다.
+                // 과거에는 PENDING으로 INSERT한 뒤 complete()로 바꿔 같은 행을 바로 UPDATE했다.
                 Order order = new Order(orderNumber, request.userId(), totalAmount,
                                 discountAmount, finalAmount, request.couponId());
+                order.complete();
                 Order savedOrder = orderRepository.save(order);
 
                 // 3. 주문 항목들 생성 (미리 조회된 상품 정보 사용)
@@ -69,14 +71,10 @@ public class OrderService {
                 payment.complete(); // 잔액 결제는 즉시 완료
                 paymentRepository.save(payment);
 
-                // 5. 주문 완료 처리
-                savedOrder.complete();
-                orderRepository.save(savedOrder);
-
-                // 6. 주문 완료 이벤트 발행 (랭킹 시스템용)
+                // 5. 주문 완료 이벤트 발행 (랭킹 시스템용)
                 publishOrderCompletedEvents(savedOrder, orderItems);
                 
-                // 7. 데이터 플랫폼 전송 이벤트를 Outbox에 기록 (주문과 같은 트랜잭션, 발행은 OutboxRelay)
+                // 6. 데이터 플랫폼 전송 이벤트를 Outbox에 기록 (주문과 같은 트랜잭션, 발행은 OutboxRelay)
                 publishOrderDataPlatformEvent(savedOrder, orderItems);
 
                 log.info("✅ 주문 생성 완료: 주문번호 = {}, ID = {}", orderNumber, savedOrder.getId());

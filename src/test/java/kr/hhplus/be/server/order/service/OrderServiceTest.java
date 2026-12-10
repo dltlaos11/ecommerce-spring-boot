@@ -20,6 +20,7 @@ import kr.hhplus.be.server.common.outbox.OutboxEventRecorder;
 import kr.hhplus.be.server.order.event.OrderDataPlatformEvent;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import kr.hhplus.be.server.order.domain.Order;
 import kr.hhplus.be.server.order.domain.OrderItem;
@@ -92,9 +93,12 @@ class OrderServiceTest {
         Map<Long, ProductResponse> productInfoMap = Map.of(
                 1L, new ProductResponse(1L, "테스트 노트북", new BigDecimal("75000"), 10, LocalDateTime.now()));
 
-        // Mock 설정
-        Order mockOrder = createTestOrder(1L, "ORD-TEST-001", userId, totalAmount, discountAmount, finalAmount);
-        when(orderRepository.save(any(Order.class))).thenReturn(mockOrder);
+        // Mock 설정: JPA의 save처럼 저장한 그 객체에 ID만 붙여 돌려준다
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
+            Order order = invocation.getArgument(0);
+            ReflectionTestUtils.setField(order, "id", 1L);
+            return order;
+        });
 
         OrderItem mockOrderItem = createTestOrderItem(1L, 1L, 1L, "테스트 노트북", new BigDecimal("75000"), 2);
         when(orderItemRepository.save(any(OrderItem.class))).thenReturn(mockOrderItem);
@@ -109,7 +113,7 @@ class OrderServiceTest {
         // Then
         assertThat(response).isNotNull();
         assertThat(response.orderId()).isEqualTo(1L);
-        assertThat(response.orderNumber()).isEqualTo("ORD-TEST-001");
+        assertThat(response.orderNumber()).startsWith("ORD-");
         assertThat(response.userId()).isEqualTo(userId);
         assertThat(response.totalAmount()).isEqualByComparingTo(totalAmount);
         assertThat(response.discountAmount()).isEqualByComparingTo(discountAmount);
@@ -118,7 +122,7 @@ class OrderServiceTest {
         assertThat(response.items()).hasSize(1);
 
         // Mock 호출 검증
-        verify(orderRepository, times(2)).save(any(Order.class)); // 생성 + 완료 처리로 2번 호출
+        verify(orderRepository).save(argThat(order -> order.getStatus() == Order.OrderStatus.COMPLETED)); // 완료 상태로 한 번에 저장
         verify(outboxEventRecorder).record(any(OrderDataPlatformEvent.class)); // 주문과 같은 트랜잭션으로 Outbox 기록
         verify(orderItemRepository).save(any(OrderItem.class));
         verify(paymentRepository).save(any(Payment.class));

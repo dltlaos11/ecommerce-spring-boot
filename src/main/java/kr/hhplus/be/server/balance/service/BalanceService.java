@@ -92,27 +92,14 @@ public class BalanceService {
                         throw new IllegalArgumentException("차감 금액은 0보다 커야 합니다.");
                 }
 
+                // 잔액 행이 없는 사용자는 잔액 0으로 본다 (getUserBalance와 같은 기준). 그래서 실패는 모두 잔액 부족이다.
                 UserBalance deductedBalance = userBalanceRepository.decreaseBalance(userId, amount)
-                                .orElseThrow(() -> {
-                                        // 실패 사유 구분: 잔액 정보가 없는지, 잔액이 부족한지
-                                        if (userBalanceRepository.findByUserId(userId).isEmpty()) {
-                                                log.error("잔액 차감 실패 - 사용자 잔액 없음: userId = {}", userId);
-                                                return new IllegalArgumentException("사용자 잔액을 찾을 수 없습니다.");
-                                        }
-                                        return new InsufficientBalanceException(ErrorCode.INSUFFICIENT_BALANCE);
-                                });
+                                .orElseThrow(() -> new InsufficientBalanceException(ErrorCode.INSUFFICIENT_BALANCE));
 
                 balanceHistoryRepository.save(BalanceHistory.createPaymentHistory(
                                 userId, amount, deductedBalance.getBalance(), orderId));
 
                 log.debug("💳 잔액 차감 완료: userId = {}, 차감 후 잔액 = {}", userId, deductedBalance.getBalance());
-        }
-
-        public boolean hasEnoughBalance(Long userId, BigDecimal amount) {
-                UserBalance userBalance = userBalanceRepository.findByUserId(userId)
-                                .orElse(new UserBalance(userId));
-
-                return userBalance.hasEnoughBalance(amount);
         }
 
         public List<BalanceHistoryResponse> getBalanceHistories(Long userId, int limit) {

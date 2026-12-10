@@ -195,8 +195,6 @@ class BalanceServiceTest {
                 Long userId = 1L;
                 BigDecimal deductAmount = new BigDecimal("60000.00");
                 when(userBalanceRepository.decreaseBalance(userId, deductAmount)).thenReturn(Optional.empty());
-                when(userBalanceRepository.findByUserId(userId))
-                                .thenReturn(Optional.of(createTestUserBalance(userId, "50000.00")));
 
                 // When & Then
                 assertThatThrownBy(() -> balanceService.deductBalance(userId, deductAmount, "ORD-12345"))
@@ -206,74 +204,19 @@ class BalanceServiceTest {
         }
 
         @Test
-        @DisplayName("잔액 차감 실패 - 사용자 잔액이 존재하지 않을 때 예외가 발생한다")
+        @DisplayName("잔액 차감 실패 - 잔액 행이 없는 사용자는 잔액 0으로 보고 잔액 부족으로 거부한다")
         void 잔액차감_실패_사용자없음() {
-                // Given: 잔액 행이 없어도 UPDATE는 0행이므로 사유를 구분해야 한다
+                // Given: 잔액 행이 없으면 UPDATE는 0행. 잔액 조회 API(getUserBalance)처럼 잔액 0으로 본다
                 Long userId = 999L;
                 BigDecimal deductAmount = new BigDecimal("10000.00");
                 when(userBalanceRepository.decreaseBalance(userId, deductAmount)).thenReturn(Optional.empty());
-                when(userBalanceRepository.findByUserId(userId)).thenReturn(Optional.empty());
 
                 // When & Then
                 assertThatThrownBy(() -> balanceService.deductBalance(userId, deductAmount, "ORD-12345"))
-                                .isInstanceOf(IllegalArgumentException.class)
-                                .hasMessage("사용자 잔액을 찾을 수 없습니다.");
+                                .isInstanceOf(InsufficientBalanceException.class);
 
+                verify(userBalanceRepository, never()).findByUserId(any());
                 verify(balanceHistoryRepository, never()).save(any());
-        }
-
-        @Test
-        @DisplayName("잔액 충분 여부 확인 성공 - 충분한 잔액이 있을 때 true를 반환한다")
-        void 잔액충분여부확인_성공_충분한잔액() {
-                // Given
-                Long userId = 1L;
-                BigDecimal requiredAmount = new BigDecimal("30000.00");
-                UserBalance userBalance = createTestUserBalance(userId, "50000.00");
-
-                when(userBalanceRepository.findByUserId(userId))
-                                .thenReturn(Optional.of(userBalance));
-
-                // When
-                boolean hasEnough = balanceService.hasEnoughBalance(userId, requiredAmount);
-
-                // Then
-                assertThat(hasEnough).isTrue();
-                verify(userBalanceRepository).findByUserId(userId);
-        }
-
-        @Test
-        @DisplayName("잔액 충분 여부 확인 실패 - 잔액이 부족할 때 false를 반환한다")
-        void 잔액충분여부확인_실패_잔액부족() {
-                // Given
-                Long userId = 1L;
-                BigDecimal requiredAmount = new BigDecimal("60000.00");
-                UserBalance userBalance = createTestUserBalance(userId, "50000.00");
-
-                when(userBalanceRepository.findByUserId(userId))
-                                .thenReturn(Optional.of(userBalance));
-
-                // When
-                boolean hasEnough = balanceService.hasEnoughBalance(userId, requiredAmount);
-
-                // Then
-                assertThat(hasEnough).isFalse();
-        }
-
-        @Test
-        @DisplayName("잔액 충분 여부 확인 - 사용자 잔액이 없을 때 false를 반환한다")
-        void 잔액충분여부확인_사용자없음() {
-                // Given
-                Long userId = 999L;
-                BigDecimal requiredAmount = new BigDecimal("10000.00");
-
-                when(userBalanceRepository.findByUserId(userId))
-                                .thenReturn(Optional.empty());
-
-                // When
-                boolean hasEnough = balanceService.hasEnoughBalance(userId, requiredAmount);
-
-                // Then
-                assertThat(hasEnough).isFalse(); // 잔액이 없으면 0으로 간주하여 false
         }
 
         @Test

@@ -18,6 +18,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import kr.hhplus.be.server.balance.exception.InsufficientBalanceException;
+import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.balance.service.BalanceService;
 import kr.hhplus.be.server.coupon.dto.CouponValidationResponse;
 import kr.hhplus.be.server.coupon.service.CouponService;
@@ -74,10 +75,7 @@ class CreateOrderUseCaseTest {
         ProductResponse product = new ProductResponse(1L, "테스트 노트북",
                 new BigDecimal("50000"), 10, LocalDateTime.now());
         when(productService.getProduct(1L)).thenReturn(product);
-        when(productService.hasEnoughStock(1L, 2)).thenReturn(true);
 
-        // 잔액 검증 Mock
-        when(balanceService.hasEnoughBalance(userId, new BigDecimal("100000"))).thenReturn(true);
 
         // 주문 서비스 Mock
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-001", userId,
@@ -100,9 +98,7 @@ class CreateOrderUseCaseTest {
         assertThat(response.finalAmount()).isEqualByComparingTo(new BigDecimal("100000"));
 
         // 워크플로우 검증 - 각 단계별 호출 확인
-        verify(productService, times(2)).getProduct(1L); // validateStock, getProductInfoMap (금액 계산은 조회한 정보를 재사용)
-        verify(productService).hasEnoughStock(1L, 2);
-        verify(balanceService).hasEnoughBalance(userId, new BigDecimal("100000"));
+        verify(productService).getProduct(1L); // 상품 정보는 한 번만 조회하고 재고 거절·금액 계산·주문 저장에 재사용
         verify(balanceService).deductBalance(eq(userId), eq(new BigDecimal("100000")), anyString());
         verify(productService).reduceStock(1L, 2);
         verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any());
@@ -126,7 +122,6 @@ class CreateOrderUseCaseTest {
         ProductResponse product = new ProductResponse(1L, "테스트 상품",
                 new BigDecimal("75000"), 5, LocalDateTime.now());
         when(productService.getProduct(1L)).thenReturn(product);
-        when(productService.hasEnoughStock(1L, 2)).thenReturn(true);
 
         // 쿠폰 검증 및 할인 Mock
         CouponValidationResponse couponValidation = new CouponValidationResponse(
@@ -135,7 +130,6 @@ class CreateOrderUseCaseTest {
                 .thenReturn(couponValidation);
 
         // 잔액 검증 Mock (할인된 금액으로)
-        when(balanceService.hasEnoughBalance(userId, new BigDecimal("135000"))).thenReturn(true);
 
         // 주문 서비스 Mock
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-002", userId,
@@ -175,15 +169,14 @@ class CreateOrderUseCaseTest {
         ProductResponse product = new ProductResponse(1L, "재고부족상품",
                 new BigDecimal("50000"), 3, LocalDateTime.now()); // 재고 3개만
         when(productService.getProduct(1L)).thenReturn(product);
-        when(productService.hasEnoughStock(1L, 5)).thenReturn(false);
 
         // When & Then
         assertThatThrownBy(() -> createOrderUseCase.execute(new CreateOrderCommand(request)))
                 .isInstanceOf(InsufficientStockException.class);
+        verify(productService, never()).hasEnoughStock(anyLong(), anyInt()); // 상품 정보(캐시)의 재고로 거절, DB를 다시 읽지 않는다
 
         // 재고 검증에서 실패하므로 나머지는 호출되지 않음
-        verify(productService).getProduct(1L); // validateProductStock에서 호출
-        verify(productService).hasEnoughStock(1L, 5);
+        verify(productService).getProduct(1L);
         verifyNoMoreInteractions(productService, balanceService, couponService, orderService);
     }
 
@@ -201,18 +194,18 @@ class CreateOrderUseCaseTest {
         ProductResponse product = new ProductResponse(1L, "고가상품",
                 new BigDecimal("100000"), 10, LocalDateTime.now());
         when(productService.getProduct(1L)).thenReturn(product);
-        when(productService.hasEnoughStock(1L, 2)).thenReturn(true);
-        when(balanceService.hasEnoughBalance(userId, new BigDecimal("200000"))).thenReturn(false);
+        // 잔액 확인은 원자적 차감이 한다 (따로 먼저 조회하지 않는다)
+        doThrow(new InsufficientBalanceException(ErrorCode.INSUFFICIENT_BALANCE))
+                .when(balanceService).deductBalance(eq(userId), eq(new BigDecimal("200000")), anyString());
 
         // When & Then
         assertThatThrownBy(() -> createOrderUseCase.execute(new CreateOrderCommand(request)))
                 .isInstanceOf(InsufficientBalanceException.class);
 
         // 잔액 검증에서 실패하므로 실제 차감은 호출되지 않음
-        verify(productService, times(2)).getProduct(1L); // validateStock + getProductInfoMap
-        verify(productService).hasEnoughStock(1L, 2);
-        verify(balanceService).hasEnoughBalance(userId, new BigDecimal("200000"));
-        verify(balanceService, never()).deductBalance(any(Long.class), any(BigDecimal.class), anyString());
+        verify(productService).getProduct(1L); // 상품 정보는 한 번만 조회하고 재고 거절·금액 계산·주문 저장에 재사용
+        verify(productService, never()).reduceStock(anyLong(), anyInt());
+        verifyNoInteractions(orderService);
         verify(productService, never()).reduceStock(anyLong(), anyInt());
         verifyNoMoreInteractions(orderService);
     }
@@ -231,7 +224,6 @@ class CreateOrderUseCaseTest {
         ProductResponse product = new ProductResponse(1L, "상품",
                 new BigDecimal("50000"), 10, LocalDateTime.now());
         when(productService.getProduct(1L)).thenReturn(product);
-        when(productService.hasEnoughStock(1L, 1)).thenReturn(true);
 
         // 쿠폰 검증 실패
         CouponValidationResponse couponValidation = new CouponValidationResponse(
@@ -246,8 +238,7 @@ class CreateOrderUseCaseTest {
                 .hasMessage("쿠폰을 사용할 수 없습니다: 최소 주문 금액을 만족하지 않습니다");
 
         // 쿠폰 검증에서 실패하므로 나머지는 호출되지 않음
-        verify(productService, times(2)).getProduct(1L); // validateStock + getProductInfoMap
-        verify(productService).hasEnoughStock(1L, 1);
+        verify(productService).getProduct(1L); // 상품 정보는 한 번만 조회하고 재고 거절·금액 계산·주문 저장에 재사용
         verify(couponService).validateAndCalculateDiscount(userId, couponId, new BigDecimal("50000"));
         verifyNoMoreInteractions(balanceService, orderService);
     }
@@ -273,11 +264,8 @@ class CreateOrderUseCaseTest {
 
         when(productService.getProduct(1L)).thenReturn(product1);
         when(productService.getProduct(2L)).thenReturn(product2);
-        when(productService.hasEnoughStock(1L, 1)).thenReturn(true);
-        when(productService.hasEnoughStock(2L, 2)).thenReturn(true);
 
         // 총 금액: 50000 + (30000 * 2) = 110000
-        when(balanceService.hasEnoughBalance(userId, new BigDecimal("110000"))).thenReturn(true);
 
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-003", userId,
                 new BigDecimal("110000"), BigDecimal.ZERO, new BigDecimal("110000"));
@@ -292,10 +280,8 @@ class CreateOrderUseCaseTest {
         assertThat(response.finalAmount()).isEqualByComparingTo(new BigDecimal("110000"));
 
         // 모든 상품에 대해 검증 - 각 상품이 3번씩 호출됨 (validate, calculate, getMap)
-        verify(productService, times(2)).getProduct(1L);
-        verify(productService, times(2)).getProduct(2L);
-        verify(productService).hasEnoughStock(1L, 1);
-        verify(productService).hasEnoughStock(2L, 2);
+        verify(productService).getProduct(1L); // 상품 정보는 한 번만 조회하고 재고 거절·금액 계산·주문 저장에 재사용
+        verify(productService).getProduct(2L); // 상품 정보는 한 번만 조회하고 재고 거절·금액 계산·주문 저장에 재사용
         verify(productService).reduceStock(1L, 1);
         verify(productService).reduceStock(2L, 2);
         verify(balanceService).deductBalance(eq(userId), eq(new BigDecimal("110000")), anyString());
@@ -311,8 +297,6 @@ class CreateOrderUseCaseTest {
         ProductResponse product = new ProductResponse(1L, "상품",
                 new BigDecimal("50000"), 10, LocalDateTime.now());
         when(productService.getProduct(1L)).thenReturn(product);
-        when(productService.hasEnoughStock(1L, 1)).thenReturn(true);
-        when(balanceService.hasEnoughBalance(1L, new BigDecimal("50000"))).thenReturn(true);
 
         OrderResponse expectedResponse = createOrderResponse(1L, "ORD-004", 1L,
                 new BigDecimal("50000"), BigDecimal.ZERO, new BigDecimal("50000"));
@@ -322,14 +306,13 @@ class CreateOrderUseCaseTest {
         // When
         createOrderUseCase.execute(new CreateOrderCommand(request));
 
-        // Then: 핵심 워크플로우 순서만 검증 (getProduct는 여러 곳에서 호출되므로 제외)
+        // Then: 핵심 워크플로우 순서 (상품 조회 → 결제 → 재고 차감 → 주문 저장)
         var inOrder = inOrder(productService, balanceService, orderService);
 
-        // 1. 재고 검증
-        inOrder.verify(productService).hasEnoughStock(1L, 1);
+        // 1. 상품 정보 조회 (재고 빠른 거절은 이 정보로)
+        inOrder.verify(productService).getProduct(1L);
 
-        // 2. 잔액 검증 및 차감
-        inOrder.verify(balanceService).hasEnoughBalance(1L, new BigDecimal("50000"));
+        // 2. 잔액 차감 (원자적 차감이 잔액 확인을 겸한다)
         inOrder.verify(balanceService).deductBalance(eq(1L), eq(new BigDecimal("50000")), anyString());
 
         // 3. 재고 차감
@@ -337,9 +320,6 @@ class CreateOrderUseCaseTest {
 
         // 4. 주문 생성
         inOrder.verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any());
-
-        // getProduct는 3번 호출됨 (validate, calculate, getMap)
-        verify(productService, times(2)).getProduct(1L);
     }
 
     // ==================== 테스트 헬퍼 메서드들 ====================

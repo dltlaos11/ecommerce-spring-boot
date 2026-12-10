@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
+import org.hibernate.Hibernate;
 import org.springframework.stereotype.Repository;
 
 import jakarta.persistence.EntityManager;
@@ -55,11 +56,12 @@ public class ProductRepositoryJpaImpl implements ProductRepository {
         }
 
         // 벌크 UPDATE는 영속성 컨텍스트를 거치지 않는다. 같은 트랜잭션에서 이 상품을 이미 읽어 뒀다면
-        // 그 엔티티는 차감 전 재고를 들고 있으므로 DB 값으로 다시 맞춘다.
-        // (주문 흐름은 차감 전에 재고를 검증하며 엔티티를 읽고, 차감 후 다시 조회해 캐시에 넣는다.
-        //  맞추지 않으면 차감 전 재고가 Redis 캐시에 저장된다)
-        Product product = entityManager.find(Product.class, productId);
-        if (product != null) {
+        // 그 엔티티는 차감 전 재고를 들고 있으므로 DB 값으로 다시 맞춘다 (맞추지 않으면 차감 전 재고가 캐시에 저장될 수 있다).
+        // 읽어 둔 적이 없으면 맞출 것도 없다. getReference는 영속성 컨텍스트에 있으면 그 엔티티를, 없으면
+        // 조회하지 않은 프록시를 준다. 과거에는 find + refresh로, 읽어 둔 적이 없어도 상품마다 SELECT를 2번 했다
+        // (실측: 상품 3개 주문에서 6번).
+        Product product = entityManager.getReference(Product.class, productId);
+        if (Hibernate.isInitialized(product)) {
             entityManager.refresh(product);
         }
         return true;

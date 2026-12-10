@@ -65,11 +65,11 @@ public class CreateOrderUseCase {
 
         try {
             // ── 읽기·검증 (트랜잭션 밖) ──
-            // 1️⃣ 재고 검증 - 모든 상품의 재고가 충분한지 확인 (빠른 거절용)
-            validateProductStock(request.items());
-
-            // 2️⃣ 상품 정보 조회 + 총 주문 금액 계산
+            // 1️⃣ 상품 정보 조회(캐시) + 재고 빠른 거절
             Map<Long, ProductResponse> productInfoMap = getProductInfoMap(request.items());
+            rejectIfStockShort(request.items(), productInfoMap);
+
+            // 2️⃣ 총 주문 금액 계산
             BigDecimal totalAmount = calculateTotalAmount(request.items(), productInfoMap);
             log.debug("총 주문 금액: {}", totalAmount);
 
@@ -117,13 +117,18 @@ public class CreateOrderUseCase {
     // ==================== 내부 헬퍼 메서드들 ====================
 
     /**
-     * 1단계: 재고 검증 - 모든 상품의 재고가 충분한지 확인
+     * 1단계: 재고 빠른 거절 - 이미 조회한 상품 정보(캐시)의 재고로 판단한다
+     *
+     * 최종 판정은 쓰기 단계의 조건부 원자적 UPDATE가 하므로, 여기서는 DB를 다시 읽지 않는다.
+     * 캐시 재고가 실제보다 많아 통과하더라도 UPDATE가 거부하고 트랜잭션 전체가 롤백된다.
+     * 과거에는 상품마다 캐시 조회 + DB 조회(hasEnoughStock) + 캐시 재조회(상품 정보 맵)를 해서,
+     * 분산락을 쥔 채로 상품 수만큼 DB를 더 읽었다.
      */
-    private void validateProductStock(List<OrderItemRequest> items) {
+    private void rejectIfStockShort(List<OrderItemRequest> items, Map<Long, ProductResponse> productInfoMap) {
         for (OrderItemRequest item : items) {
-            ProductResponse product = productService.getProduct(item.productId());
+            ProductResponse product = productInfoMap.get(item.productId());
 
-            if (!productService.hasEnoughStock(item.productId(), item.quantity())) {
+            if (product.stockQuantity() < item.quantity()) {
                 throw new kr.hhplus.be.server.product.exception.InsufficientStockException(
                         ErrorCode.INSUFFICIENT_STOCK,
                         String.format("상품 '%s'의 재고가 부족합니다. 요청: %d, 재고: %d",
@@ -159,12 +164,7 @@ public class CreateOrderUseCase {
      * 4단계: 잔액 결제 처리
      */
     private void processPayment(Long userId, BigDecimal amount) {
-        // 잔액 충분 여부 확인
-        if (!balanceService.hasEnoughBalance(userId, amount)) {
-            throw new kr.hhplus.be.server.balance.exception.InsufficientBalanceException(
-                    ErrorCode.INSUFFICIENT_BALANCE);
-        }
-
+        // 잔액 확인은 원자적 차감("잔액이 충분할 때만 빼라")이 한다. 따로 먼저 조회하지 않는다.
         // 잔액 차감 (주문 ID는 아직 생성되지 않아서 임시 ID 사용)
         String tempOrderId = "TEMP_" + userId + "_" + System.currentTimeMillis();
         balanceService.deductBalance(userId, amount, tempOrderId);

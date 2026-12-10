@@ -102,15 +102,6 @@ public class UserBalance {
         this.balance = this.balance.subtract(amount);
     }
 
-    /**
-     * 잔액 충분 여부 확인
-     */
-    public boolean hasEnoughBalance(BigDecimal amount) {
-        if (amount == null)
-            return false;
-        return this.balance.compareTo(amount) >= 0;
-    }
-
     // ======================== JPA를 위한 setter (package-private)
     // ========================
 
