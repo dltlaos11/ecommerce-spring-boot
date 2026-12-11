@@ -4,6 +4,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
+import kr.hhplus.be.server.common.exception.ErrorCode;
+import kr.hhplus.be.server.common.swagger.ApiErrorCodes;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueRequest;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueResponse;
@@ -23,7 +25,7 @@ import jakarta.validation.Valid;
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/coupons/async")
+@RequestMapping("/api/v1/coupons/async")
 @RequiredArgsConstructor
 @Tag(name = "쿠폰 발급 (비동기)", description = "Redis 원자연산으로 선착순을 즉시 판정하고, DB 반영은 Kafka로 위임하는 대용량 트래픽용 발급 API")
 public class CouponIssueController {
@@ -38,13 +40,14 @@ public class CouponIssueController {
             선착순 판정을 Redis에서 즉시 끝내고 requestId를 반환합니다. (202 Accepted)
 
             응답 시점에는 DB 반영이 **아직 완료되지 않았습니다.**
-            실제 발급 여부는 `GET /api/coupons/async/status/{requestId}`로 확인하세요.
+            실제 발급 여부는 `GET /api/v1/coupons/async/status/{requestId}`로 확인하세요.
 
             처리 흐름: Redis 중복 확인(SISMEMBER) → 재고 차감(DECR) → 발급 기록(SADD)
             → Kafka `coupon-issue` 토픽 발행 → Consumer가 DB에 영속화
 
-            사전 조건: `POST /api/coupons/async/{couponId}/initialize-stock`으로 Redis에 재고가 적재되어 있어야 합니다.
+            사전 조건: `POST /api/v1/coupons/async/{couponId}/initialize-stock`으로 Redis에 재고가 적재되어 있어야 합니다.
             """)
+    @ApiErrorCodes({ ErrorCode.COUPON_ALREADY_ISSUED, ErrorCode.COUPON_EXHAUSTED, ErrorCode.EVENT_PUBLISH_FAILED, ErrorCode.SERVICE_UNAVAILABLE })
     public CommonResponse<AsyncCouponIssueResponse> issueCouponAsync(
             @Valid @RequestBody AsyncCouponIssueRequest request) {
         
@@ -75,6 +78,7 @@ public class CouponIssueController {
 
             `requestedAt`과 `completedAt`의 차이가 요청부터 DB 반영까지 걸린 시간입니다.
             """)
+    @ApiErrorCodes({ ErrorCode.COUPON_REQUEST_NOT_FOUND })
     public CommonResponse<AsyncCouponIssueResponse> getIssueStatus(
             @Parameter(description = "발급 요청 시 응답받은 requestId (UUID)", example = "3fc5e3b6-028a-40db-8422-83644c10baf7", required = true) @PathVariable String requestId) {
         
@@ -103,6 +107,7 @@ public class CouponIssueController {
             이미 재고 키가 있으면 **덮어쓰지 않고 그대로 둡니다.** 처리 중인 발급 요청이 있으면
             DB 잔여 수량이 실제보다 많아서, 덮어쓰면 재고가 늘어나 초과 발급이 생기기 때문입니다.
             """)
+    @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND })
     public CommonResponse<String> initializeCouponStock(
             @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId) {
         

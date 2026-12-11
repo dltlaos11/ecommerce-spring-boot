@@ -48,8 +48,8 @@ public class GlobalExceptionHandler {
                 e.getErrorCode().getCode(),
                 e.getErrorCode().getMessage());
 
-        HttpStatus status = determineHttpStatus(e.getErrorCode());
-        return ResponseEntity.status(status).body(response);
+        // HTTP 상태는 ErrorCode가 정한다 (Swagger 오류 응답 문서와 같은 값)
+        return ResponseEntity.status(e.getErrorCode().getHttpStatus()).body(response);
     }
 
     /**
@@ -151,45 +151,5 @@ public class GlobalExceptionHandler {
                 ErrorCode.INTERNAL_ERROR.getMessage());
 
         return ResponseEntity.internalServerError().body(response);
-    }
-
-    /**
-     * ErrorCode에 따른 HTTP 상태 코드 결정
-     */
-    private HttpStatus determineHttpStatus(ErrorCode errorCode) {
-        return switch (errorCode) {
-            // 400 Bad Request
-            case INVALID_PARAMETER, VALIDATION_ERROR,
-                    INVALID_CHARGE_AMOUNT, INSUFFICIENT_BALANCE,
-                    INSUFFICIENT_STOCK, OUT_OF_STOCK,
-                    MINIMUM_ORDER_AMOUNT_NOT_MET, ORDER_ITEMS_EMPTY ->
-                HttpStatus.BAD_REQUEST;
-
-            // 404 Not Found
-            case USER_NOT_FOUND, PRODUCT_NOT_FOUND, ORDER_NOT_FOUND,
-                    COUPON_NOT_FOUND, NOT_FOUND ->
-                HttpStatus.NOT_FOUND;
-
-            // 409 Conflict
-            case BALANCE_CONCURRENCY_ERROR, COUPON_EXHAUSTED,
-                    COUPON_ALREADY_ISSUED, COUPON_ALREADY_USED,
-                    ORDER_ALREADY_PAID, CONFLICT ->
-                HttpStatus.CONFLICT;
-
-            // 429 Too Many Requests (한도 초과)
-            case DAILY_CHARGE_LIMIT_EXCEEDED, MAX_BALANCE_LIMIT_EXCEEDED ->
-                HttpStatus.TOO_MANY_REQUESTS;
-
-            // 503 Service Unavailable (의존 시스템 일시 장애 - 재시도 가능)
-            case EVENT_PUBLISH_FAILED, LOCK_ACQUISITION_FAILED, SERVICE_UNAVAILABLE ->
-                HttpStatus.SERVICE_UNAVAILABLE;
-
-            // 500 Internal Server Error
-            case INTERNAL_ERROR, PAYMENT_FAILED, PAYMENT_TIMEOUT ->
-                HttpStatus.INTERNAL_SERVER_ERROR;
-
-            // 기본값: 400 Bad Request
-            default -> HttpStatus.BAD_REQUEST;
-        };
     }
 }

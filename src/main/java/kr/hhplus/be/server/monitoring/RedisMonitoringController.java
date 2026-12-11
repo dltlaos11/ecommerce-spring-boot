@@ -33,6 +33,9 @@ import java.util.Set;
 @Tag(name = "Redis 모니터링", description = """
         검증·디버깅용 Redis 상태 조회 API. 운영 노출은 권장하지 않습니다.
 
+        조회 전용입니다. 과거에는 더미 키 생성(test-data)·정리(cleanup) API가 GET으로 있었는데, 더미 키가 실제 상품 캐시 키
+        (products::1~5)와 같아 한 번 호출하면 상품 조회가 TTL 동안 500이 됐다(실측: ClassCastException). 실제 데이터로 확인할 수 있어 제거했다.
+        경로에 버전(v1)을 두지 않습니다: 클라이언트용 API가 아니라 운영·검증 도구라 버전 정책 밖에 둡니다.
         키 조회는 `KEYS` 대신 `SCAN`으로 나눠 순회합니다. 그래도 전체 키를 훑는 일이라 운영에서 자주 호출하지 마세요.
         """)
 public class RedisMonitoringController {
@@ -140,60 +143,6 @@ public class RedisMonitoringController {
         result.put("timestamp", LocalDateTime.now());
         
         return result;
-    }
-
-    /**
-     * 테스트용 캐시 데이터 생성 
-     */
-    @GetMapping("/test-data")
-    @Operation(summary = "테스트용 더미 키 생성 (검증용)", description = """
-            모니터링 API가 동작하는지 확인하기 위한 더미 키를 만듭니다.
-            `products::1~5`(캐시 형식), `ecommerce:lock:test:1~5`(TTL 1분)
-
-            ⚠️ `products::1~5`는 **실제 캐시 키와 같은 형식**이라 실제 상품 캐시를 문자열로 덮어씁니다.
-            생성 후에는 `/cleanup`으로 정리하고, 상품 조회 API를 다시 호출해 캐시를 재적재하세요.
-            """)
-    public Map<String, Object> createTestData() {
-        // 테스트용 캐시 키들 생성
-        for (int i = 1; i <= 5; i++) {
-            String productKey = "products::" + i;
-            cacheRedisTemplate.opsForValue().set(productKey, "test-product-" + i);
-            
-            String lockKey = "ecommerce:lock:test:" + i;
-            cacheRedisTemplate.opsForValue().set(lockKey, "test-lock-value-" + i, 
-                java.time.Duration.ofMinutes(1));
-        }
-        
-        return Map.of(
-            "message", "테스트 데이터가 생성되었습니다",
-            "productKeys", 5,
-            "lockKeys", 5,
-            "timestamp", LocalDateTime.now()
-        );
-    }
-
-    /**
-     * 테스트 데이터 정리
-     */
-    @GetMapping("/cleanup")
-    @Operation(summary = "테스트 더미 키 정리", description = """
-            키 이름에 `test`가 포함된 키를 모두 삭제합니다.
-
-            ⚠️ `/test-data`가 만든 `products::1~5`는 이름에 `test`가 없어 **삭제되지 않습니다.**
-            해당 키는 `redis-cli del products::1` 등으로 직접 지우거나 상품 조회로 재적재하세요.
-            """)
-    public Map<String, Object> cleanupTestData() {
-        // 테스트 키들 정리
-        Set<String> testKeys = scanKeys("*test*");
-        if (testKeys != null && !testKeys.isEmpty()) {
-            cacheRedisTemplate.delete(testKeys);
-        }
-        
-        return Map.of(
-            "message", "테스트 데이터가 정리되었습니다",
-            "deletedKeys", testKeys != null ? testKeys.size() : 0,
-            "timestamp", LocalDateTime.now()
-        );
     }
 
     /**

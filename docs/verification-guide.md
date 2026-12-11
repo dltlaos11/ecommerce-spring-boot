@@ -118,16 +118,16 @@ Swagger는 8개 그룹으로 나뉩니다:
 | 쿠폰 | GET | `/api/v1/coupons/available` | |
 | 쿠폰 | POST | `/api/v1/coupons/{couponId}/issue` | **동기 발급** (분산락 + DB) |
 | 쿠폰 | GET | `/api/v1/coupons/users/{userId}` | 보유 쿠폰 |
-| 쿠폰(비동기) | POST | `/api/coupons/async/{couponId}/initialize-stock` | Redis 재고 적재 |
-| 쿠폰(비동기) | POST | `/api/coupons/async/issue` | **Redis + Kafka** |
-| 쿠폰(비동기) | GET | `/api/coupons/async/status/{requestId}` | 상태 폴링 |
-| 쿠폰(비동기) | GET | `/api/coupons/async/{couponId}/stock` | Redis 재고 조회 |
+| 쿠폰(비동기) | POST | `/api/v1/coupons/async/{couponId}/initialize-stock` | Redis 재고 적재 |
+| 쿠폰(비동기) | POST | `/api/v1/coupons/async/issue` | **Redis + Kafka** |
+| 쿠폰(비동기) | GET | `/api/v1/coupons/async/status/{requestId}` | 상태 폴링 |
+| 쿠폰(비동기) | GET | `/api/v1/coupons/async/{couponId}/stock` | Redis 재고 조회 |
 | 주문 | POST | `/api/v1/orders` | **분산락 + 트랜잭션 + AFTER_COMMIT 이벤트** |
 | 주문 | GET | `/api/v1/orders/users/{userId}` | |
-| 랭킹 | GET | `/api/ranking/products/daily` | Redis ZSet |
-| 랭킹 | GET | `/api/ranking/products/weekly` | 3일 집계 (ZUNIONSTORE) |
-| 랭킹 | GET | `/api/ranking/products/{productId}/rank` | 1부터 시작하는 등수 |
-| 랭킹 | DELETE | `/api/ranking/admin/clear?date=yyyy-MM-dd` | 랭킹 초기화 (관리자) |
+| 랭킹 | GET | `/api/v1/ranking/products/daily` | Redis ZSet |
+| 랭킹 | GET | `/api/v1/ranking/products/weekly` | 3일 집계 (ZUNIONSTORE) |
+| 랭킹 | GET | `/api/v1/ranking/products/{productId}/rank` | 1부터 시작하는 등수 |
+| 랭킹 | DELETE | `/api/v1/ranking/admin/clear?date=yyyy-MM-dd` | 랭킹 초기화 (관리자) |
 | 모니터링 | GET | `/api/monitoring/redis/stats` | 키 패턴별 개수 |
 | 모니터링 | GET | `/api/monitoring/redis/locks` | 활성 분산락 |
 | 모니터링 | GET | `/api/monitoring/redis/status` | Redis 연결, 상품 캐시 키 수, 활성 락 수 (SCAN) |
@@ -306,13 +306,13 @@ curl -s "$B/api/v1/products/2" | jq -r '.data.stockQuantity'
 
 ```bash
 # 1) Redis에 재고 적재 (필수 — 안 하면 Redis에 재고 키가 없음)
-curl -s -X POST "$B/api/coupons/async/1/initialize-stock" | jq
+curl -s -X POST "$B/api/v1/coupons/async/1/initialize-stock" | jq
 
 # 2) 재고 확인
-curl -s "$B/api/coupons/async/1/stock" | jq
+curl -s "$B/api/v1/coupons/async/1/stock" | jq
 
 # 3) 발급 요청 → requestId 받기
-curl -s -X POST "$B/api/coupons/async/issue" \
+curl -s -X POST "$B/api/v1/coupons/async/issue" \
   -H 'Content-Type: application/json' -d '{"userId":902,"couponId":1}' | jq
 ```
 
@@ -429,7 +429,7 @@ docker exec redis-loadtest redis-cli zrange "ranking:{product}:daily:$TODAY" 0 -
 docker exec redis-loadtest redis-cli ttl "ranking:{product}:daily:$TODAY"
 
 # API로도 확인
-curl -s "$B/api/ranking/products/daily" | jq
+curl -s "$B/api/v1/ranking/products/daily" | jq
 ```
 
 주문을 하면 **커밋 후에** 이 점수가 올라갑니다. 주문이 실패하면 올라가지 않아야 합니다 (`AFTER_COMMIT` 검증).
@@ -460,10 +460,10 @@ curl -s "$B/api/v1/products/9" | jq -r '.data.stockQuantity'
 
 ```bash
 # 재고 적재 (한 번만)
-curl -s -X POST "$B/api/coupons/async/1/initialize-stock" > /dev/null
+curl -s -X POST "$B/api/v1/coupons/async/1/initialize-stock" > /dev/null
 
 # 발급 요청
-RESP=$(curl -s -X POST "$B/api/coupons/async/issue" \
+RESP=$(curl -s -X POST "$B/api/v1/coupons/async/issue" \
   -H 'Content-Type: application/json' -d '{"userId":903,"couponId":1}')
 echo "$RESP" | jq
 
@@ -561,7 +561,7 @@ docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication home
 ### 4-6. 5단계 — 상태가 COMPLETED로 바뀌었는지
 
 ```bash
-curl -s "$B/api/coupons/async/status/$RID" | jq
+curl -s "$B/api/v1/coupons/async/status/$RID" | jq
 ```
 
 ```json
@@ -584,7 +584,7 @@ docker exec redis-loadtest redis-cli get "coupon:request:$RID"
 ### 4-7. 전 구간 요약
 
 ```
-POST /api/coupons/async/issue
+POST /api/v1/coupons/async/issue
   │
   ├─[Redis] SISMEMBER coupon:issued:1  → 중복 아님
   ├─[Redis] DECR coupon:stock:1        → 재고 확보 (선착순 판정 완료)
@@ -667,7 +667,7 @@ docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication home
 # 비동기: Redis 재고를 10으로 맞추고 30명 동시 요청
 docker exec redis-loadtest redis-cli set coupon:stock:2 10
 seq 2000 2029 | xargs -P 30 -I{} curl -s -o /dev/null -w '%{http_code} ' \
-  -X POST "$B/api/coupons/async/issue" -H 'Content-Type: application/json' \
+  -X POST "$B/api/v1/coupons/async/issue" -H 'Content-Type: application/json' \
   -d '{"userId":{},"couponId":2}'
 echo
 docker exec redis-loadtest redis-cli get coupon:stock:2     # → 0 (음수 아님)
@@ -763,7 +763,7 @@ docker exec ecommerce-spring-boot-mysql-1 mysql -uapplication -papplication home
 | Kafka CLI `Timed out waiting for a node assignment` | 컨테이너 안에서 `localhost` 사용 | `--bootstrap-server kafka:29092` |
 | 상태가 계속 `PENDING` | Consumer 미동작 또는 Kafka 미기동 | `kafka-consumer-groups --describe`로 LAG·컨슈머 확인, 앱 로그에 `📥 수신` 있는지 |
 | `존재하지 않는 요청 ID입니다` | Redis를 flush했거나 TTL(24h) 만료 | 새로 발급 요청 |
-| 쿠폰 재고 키가 없음 | `initialize-stock` 미호출 | `POST /api/coupons/async/{id}/initialize-stock` |
+| 쿠폰 재고 키가 없음 | `initialize-stock` 미호출 | `POST /api/v1/coupons/async/{id}/initialize-stock` |
 | DB 한글이 `???` | mysql 클라이언트 charset | `--default-character-set=utf8mb4` 추가 |
 | 앱 재시작 후 데이터 사라짐 | `app.db.reset-on-start: true` (Flyway clean → migrate) | 정상 동작. Redis도 함께 `flushall` 권장 |
 | 기동 시 `Schema-validation: missing column ...` | 엔티티를 바꿨는데 마이그레이션 스크립트를 추가하지 않음 | `db/migration/V{다음번호}__설명.sql` 추가 |
@@ -833,7 +833,7 @@ docker stop redis-loadtest
 curl -s -o /dev/null -w "%{http_code} %{time_total}s\n" localhost:8081/api/v1/products/9            # 200 (DB에서 읽음)
 curl -s -XPOST localhost:8081/api/v1/orders -H 'Content-Type: application/json' \
   -d '{"userId":1,"items":[{"productId":9,"quantity":1}]}' | jq -r .error.code              # LOCK_ACQUISITION_FAILED (503)
-curl -s -XPOST localhost:8081/api/coupons/async/issue -H 'Content-Type: application/json' \
+curl -s -XPOST localhost:8081/api/v1/coupons/async/issue -H 'Content-Type: application/json' \
   -d '{"userId":1,"couponId":4}' | jq -r .error.code                                       # SERVICE_UNAVAILABLE (503)
 docker start redis-loadtest   # 몇 초 뒤 캐시·주문·쿠폰 모두 정상
 ```

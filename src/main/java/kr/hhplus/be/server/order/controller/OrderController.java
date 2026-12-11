@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import kr.hhplus.be.server.common.exception.ErrorCode;
+import kr.hhplus.be.server.common.swagger.ApiErrorCodes;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.order.application.CreateOrderCommand;
 import kr.hhplus.be.server.order.application.CreateOrderUseCase;
@@ -45,6 +47,7 @@ public class OrderController {
 
       **실패**: 재고 부족 `INSUFFICIENT_STOCK` / 잔액 부족 `INSUFFICIENT_BALANCE` / 쿠폰 사용 불가
       """)
+  @ApiErrorCodes({ ErrorCode.PRODUCT_NOT_FOUND, ErrorCode.INSUFFICIENT_STOCK, ErrorCode.INSUFFICIENT_BALANCE, ErrorCode.COUPON_ALREADY_USED, ErrorCode.LOCK_ACQUISITION_FAILED })
   public CommonResponse<OrderResponse> createOrder(@Valid @RequestBody CreateOrderRequest request) {
     OrderResponse response = createOrderUseCase.execute(new CreateOrderCommand(request));
 
@@ -53,6 +56,7 @@ public class OrderController {
 
   @GetMapping("/{orderId}")
   @Operation(summary = "주문 상세 조회", description = "특정 주문의 상세 정보를 조회합니다.")
+  @ApiErrorCodes({ ErrorCode.ORDER_NOT_FOUND })
   public CommonResponse<OrderResponse> getOrder(
       @Parameter(description = "주문 ID", example = "1001", required = true) @PathVariable Long orderId) {
 

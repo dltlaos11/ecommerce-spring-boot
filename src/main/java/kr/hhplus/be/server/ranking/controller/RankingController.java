@@ -20,7 +20,7 @@ import java.util.List;
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/ranking")
+@RequestMapping("/api/v1/ranking")
 @RequiredArgsConstructor
 @Tag(name = "상품 랭킹", description = "Redis Sorted Set 기반 실시간 인기 상품 랭킹 API. 주문 완료 시 커밋 후(AFTER_COMMIT) 판매 수량이 집계됩니다")
 public class RankingController {

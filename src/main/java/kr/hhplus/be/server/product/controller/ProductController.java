@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import kr.hhplus.be.server.common.exception.ErrorCode;
+import kr.hhplus.be.server.common.swagger.ApiErrorCodes;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.product.application.GetProductsUseCase;
 import kr.hhplus.be.server.product.dto.ProductResponse;
@@ -58,6 +60,7 @@ public class ProductController {
       **캐시**: `products::{id}` 키로 Redis에 캐시됩니다. 주문으로 재고가 변경되면 무효화됩니다.
       첫 조회는 DB, 이후는 캐시에서 응답합니다.
       """)
+  @ApiErrorCodes({ ErrorCode.PRODUCT_NOT_FOUND })
   public CommonResponse<ProductResponse> getProduct(
       @Parameter(description = "상품 ID", example = "1", required = true) @PathVariable Long productId) {
 
@@ -73,6 +76,7 @@ public class ProductController {
    */
   @GetMapping("/{productId}/stock")
   @Operation(summary = "상품 재고 확인", description = "특정 상품의 재고가 충분한지 확인합니다.")
+  @ApiErrorCodes({ ErrorCode.PRODUCT_NOT_FOUND })
   public CommonResponse<StockCheckResponse> checkStock(
       @Parameter(description = "상품 ID", example = "1", required = true) @PathVariable Long productId,
       @Parameter(description = "확인할 수량", example = "3", required = true) @RequestParam int quantity) {

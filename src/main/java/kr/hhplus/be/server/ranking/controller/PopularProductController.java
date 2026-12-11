@@ -35,7 +35,7 @@ public class PopularProductController {
     @Operation(summary = "인기 상품 조회", description = """
             기간 내 판매 수량 기준 상위 N개 상품을 주문 기록(DB)으로 집계합니다.
 
-            실시간 랭킹은 `GET /api/ranking/products/daily`(Redis Sorted Set)를 사용하세요.
+            실시간 랭킹은 `GET /api/v1/ranking/products/daily`(Redis Sorted Set)를 사용하세요.
             """)
     public CommonResponse<List<PopularProductResponse>> getPopularProducts(
             @Parameter(description = "조회할 상품 개수", example = "5") @RequestParam(defaultValue = "5") int limit,

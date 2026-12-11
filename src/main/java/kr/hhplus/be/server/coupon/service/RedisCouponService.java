@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import kr.hhplus.be.server.common.exception.BusinessException;
 import kr.hhplus.be.server.common.event.EventPublisher;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon;
@@ -137,7 +138,7 @@ public class RedisCouponService {
             String statusJson = redisTemplate.opsForValue().get(REQUEST_STATUS_KEY + requestId);
 
             if (statusJson == null) {
-                throw new IllegalArgumentException("존재하지 않는 요청 ID입니다: " + requestId);
+                throw new BusinessException(ErrorCode.COUPON_REQUEST_NOT_FOUND, "존재하지 않는 요청 ID입니다: " + requestId);
             }
 
             return objectMapper.readValue(statusJson, AsyncCouponIssueResponse.class);

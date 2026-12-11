@@ -153,29 +153,29 @@ check "사용자 주문 목록 조회" "$(get /api/v1/orders/users/$U | jq '.dat
 # -----------------------------------------------------------------------------
 section "5. 쿠폰 발급 — 비동기 Redis + Kafka (UC-5)"
 U=$((BASE+4))
-post /api/coupons/async/1/initialize-stock >/dev/null
+post /api/v1/coupons/async/1/initialize-stock >/dev/null
 RS0=$(rcli get coupon:stock:1)
 J="{\"userId\":$U,\"couponId\":1}"
-R=$(post /api/coupons/async/issue "$J")
+R=$(post /api/v1/coupons/async/issue "$J")
 RID=$(echo "$R" | jq -r '.data.requestId')
 check "즉시 응답 PENDING" "$(echo "$R" | jq -r '.data.status')" "PENDING"
 check "Redis 재고 DECR -1" "$(( RS0 - $(rcli get coupon:stock:1) ))" "1"
 check "Redis 발급 Set 등록" "$(rcli sismember coupon:issued:1 $U)" "1"
 ST=PENDING
 for _ in $(seq 1 20); do
-  ST=$(get /api/coupons/async/status/$RID | jq -r '.data.status'); [[ $ST != PENDING ]] && break; sleep 0.5
+  ST=$(get /api/v1/coupons/async/status/$RID | jq -r '.data.status'); [[ $ST != PENDING ]] && break; sleep 0.5
 done
 check "Consumer 처리 후 COMPLETED" "$ST" "COMPLETED"
-check "issuedCouponId 채워짐" "$(get /api/coupons/async/status/$RID | jq -r '.data.issuedCouponId != null')" "true"
+check "issuedCouponId 채워짐" "$(get /api/v1/coupons/async/status/$RID | jq -r '.data.issuedCouponId != null')" "true"
 check "DB user_coupons 영속화" "$(sql "SELECT COUNT(*) FROM user_coupons WHERE user_id=$U AND coupon_id=1")" "1"
 RS1=$(rcli get coupon:stock:1)
 RS_BEFORE_REINIT=$(rcli get coupon:stock:1)
-post /api/coupons/async/1/initialize-stock >/dev/null
+post /api/v1/coupons/async/1/initialize-stock >/dev/null
 check "재고 재적재가 운영 중인 Redis 재고를 덮어쓰지 않음 (SET NX)" "$(rcli get coupon:stock:1)" "$RS_BEFORE_REINIT"
-check "같은 사용자 재요청 차단" "$(errcode /api/coupons/async/issue "$J")" "COUPON_ALREADY_ISSUED"
+check "같은 사용자 재요청 차단" "$(errcode /api/v1/coupons/async/issue "$J")" "COUPON_ALREADY_ISSUED"
 check "거절된 요청이 재고를 바꾸지 않음" "$(rcli get coupon:stock:1)" "$RS1"
 check "거절된 요청이 기존 발급 기록을 지우지 않음" "$(rcli sismember coupon:issued:1 $U)" "1"
-check "세 번째 요청도 차단 (발급 기록 유지)" "$(errcode /api/coupons/async/issue "$J")" "COUPON_ALREADY_ISSUED"
+check "세 번째 요청도 차단 (발급 기록 유지)" "$(errcode /api/v1/coupons/async/issue "$J")" "COUPON_ALREADY_ISSUED"
 
 # -----------------------------------------------------------------------------
 section "6. 동시성 — 선착순 쿠폰 동기 (분산락 + 유니크)"
@@ -195,13 +195,13 @@ C0=$(sql "SELECT COUNT(*) FROM user_coupons WHERE coupon_id=2")
 I0=$(rcli scard coupon:issued:2)
 rcli set coupon:stock:2 10 EX 2592000 >/dev/null   # 앱과 같은 30일 TTL
 seq $((BASE+2000)) $((BASE+2029)) | xargs -P 30 -I{} curl -s -o /dev/null \
-  -X POST "$B/api/coupons/async/issue" -H 'Content-Type: application/json' -d '{"userId":{},"couponId":2}'
+  -X POST "$B/api/v1/coupons/async/issue" -H 'Content-Type: application/json' -d '{"userId":{},"couponId":2}'
 check "Redis 재고 0 (음수도, 복원도 아님)" "$(rcli get coupon:stock:2)" "0"
 check "Redis 발급 Set +10" "$(( $(rcli scard coupon:issued:2) - I0 ))" "10"
 sleep 5
 check "Kafka 경유 DB 반영 +10" "$(( $(sql "SELECT COUNT(*) FROM user_coupons WHERE coupon_id=2") - C0 ))" "10"
 seq $((BASE+2100)) $((BASE+2119)) | xargs -P 20 -I{} curl -s -o /dev/null \
-  -X POST "$B/api/coupons/async/issue" -H 'Content-Type: application/json' -d '{"userId":{},"couponId":2}'
+  -X POST "$B/api/v1/coupons/async/issue" -H 'Content-Type: application/json' -d '{"userId":{},"couponId":2}'
 check "소진 후 추가 20건 → 재고 그대로 0, 발급 Set 그대로" "$(rcli get coupon:stock:2)/$(( $(rcli scard coupon:issued:2) - I0 ))" "0/10"
 check "coupon-issue 컨슈머 LAG 0" "$(lag coupon-issue-consumer-group coupon-issue)" "0"
 # 과거: 컨슈머가 issued_quantity를 올리지 않아 비동기 발급분이 수량에 반영되지 않았다 (쿠폰 2: 20장 발급, 수량 0)
@@ -284,8 +284,8 @@ check "남은 분산락 없음" "$(rcli --scan --pattern 'ecommerce:user:*' | wc
 
 # -----------------------------------------------------------------------------
 section "10. 조회 / 모니터링 API"
-for p in /api/ranking/products/daily /api/ranking/products/weekly /api/ranking/products/2/rank \
-         /api/v1/coupons/available /api/coupons/async/1/stock /api/monitoring/redis/status \
+for p in /api/v1/ranking/products/daily /api/v1/ranking/products/weekly /api/v1/ranking/products/2/rank \
+         /api/v1/coupons/available /api/v1/coupons/async/1/stock /api/monitoring/redis/status \
          /api/monitoring/redis/stats /api/monitoring/redis/locks /api/monitoring/redis/cache \
          /api/v1/users/$U/balance/history; do
   check "GET $p" "$(code GET "$p")" "200"
@@ -293,11 +293,11 @@ done
 # 누적 상태(다른 실행에서 많이 팔린 상품)에 따라 상위권이 바뀌므로 순위가 아니라 "포함 여부"로 본다
 # 3일 랭킹은 여러 키를 합치는 ZUNIONSTORE라 클러스터에서 키가 같은 슬롯에 있어야 동작한다.
 # 실패하면 앱이 당일 랭킹으로 대체해 200이 나오므로, 합산 결과 키가 실제로 생겼는지로 확인한다
-get /api/ranking/products/weekly >/dev/null
+get /api/v1/ranking/products/weekly >/dev/null
 check "3일 랭킹 합산 성공 (ZUNIONSTORE 결과 키 생성, 클러스터 CROSSSLOT 없음)" \
   "$(rcli exists "ranking:{product}:3days:$TODAY")" "1"
 check "랭킹 API에 이번 실행에서 판매한 상품 2가 포함됨" \
-  "$(get '/api/ranking/products/daily?limit=100' | jq '[.data[].productId] | index(2) != null')" "true"
+  "$(get '/api/v1/ranking/products/daily?limit=100' | jq '[.data[].productId] | index(2) != null')" "true"
 check "data-platform 컨슈머 order-completed LAG 0" "$(lag data-platform-consumer-group order-completed)" "0"
 
 # -----------------------------------------------------------------------------

@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import kr.hhplus.be.server.common.exception.ErrorCode;
+import kr.hhplus.be.server.common.swagger.ApiErrorCodes;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.coupon.application.GetCouponsUseCase;
 import kr.hhplus.be.server.coupon.application.IssueCouponCommand;
@@ -50,6 +52,7 @@ public class CouponController {
    */
   @GetMapping("/{couponId}")
   @Operation(summary = "쿠폰 상세 조회", description = "특정 쿠폰의 상세 정보를 조회합니다.")
+  @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND })
   public CommonResponse<AvailableCouponResponse> getCoupon(
       @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId) {
 
@@ -71,8 +74,9 @@ public class CouponController {
       **동시성**: `ecommerce:coupon:issue:{couponId}` 분산락 + (userId, couponId) 유니크 제약 이중 방어
       **실패**: 중복 발급 `COUPON_ALREADY_ISSUED` / 소진 `COUPON_EXHAUSTED` / 만료 `COUPON_EXPIRED`
 
-      대용량 선착순 이벤트에는 `POST /api/coupons/async/issue`(Redis+Kafka)를 사용하세요.
+      대용량 선착순 이벤트에는 `POST /api/v1/coupons/async/issue`(Redis+Kafka)를 사용하세요.
       """)
+  @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND, ErrorCode.COUPON_EXPIRED, ErrorCode.COUPON_EXHAUSTED, ErrorCode.COUPON_ALREADY_ISSUED, ErrorCode.LOCK_ACQUISITION_FAILED })
   public CommonResponse<IssuedCouponResponse> issueCoupon(
       @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId,
       @Valid @RequestBody IssueCouponRequest request) {
