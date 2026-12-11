@@ -18,6 +18,10 @@
 #   REDIS_C=redis-7001 REDIS_ARGS="-c -p 7001" ./scripts/e2e-verify.sh   # Redis 클러스터(local 프로파일) 검증
 # =============================================================================
 set -uo pipefail
+# 끝까지 실행되지 않으면 실패(2)로 끝낸다. macOS 기본 bash 3.2는 "unbound variable" 같은 오류로 스크립트가 중간에 멈춰도
+# 종료 코드가 0이라, 결과 줄 없이 끝난 실행이 성공처럼 보였다 (실측: 8장에서 멈췄는데 exit 0).
+COMPLETED=0
+trap 'if [[ $COMPLETED != 1 ]]; then printf "\n\033[31m== E2E가 끝까지 실행되지 않았습니다 (중간 오류). 위 로그를 확인하세요\033[0m\n"; exit 2; fi' EXIT
 # 주의: macOS 기본 bash 3.2는 "$(... \"json\" ...)"처럼 명령 치환 안에 이스케이프된 JSON을 넣으면
 # 인자를 잘못 파싱한다(요청 본문이 깨지고 비교값까지 오염돼 거짓 PASS). 본문은 항상 변수에 먼저 담는다.
 
@@ -331,6 +335,7 @@ else
 fi
 
 # -----------------------------------------------------------------------------
+COMPLETED=1
 printf '\n\033[1m== 결과: %s / %s 통과\033[0m\n' "$PASS" "$((PASS+FAIL))"
 if (( FAIL > 0 )); then
   printf '실패 항목:\n'; printf '  - %s\n' "${FAILED[@]}"; exit 1
