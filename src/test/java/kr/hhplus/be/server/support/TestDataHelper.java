@@ -95,9 +95,9 @@ public class TestDataHelper {
     /**
      * 다수 사용자 잔액 생성
      */
-    public void createMultipleUserBalances(int userCount, BigDecimal amountPerUser) {
-        for (int i = 1; i <= userCount; i++) {
-            createUserBalanceWithAmount((long) i, amountPerUser);
+    public void createMultipleUserBalances(long firstUserId, int userCount, BigDecimal amountPerUser) {
+        for (long userId = firstUserId; userId < firstUserId + userCount; userId++) {
+            createUserBalanceWithAmount(userId, amountPerUser);
         }
     }
 

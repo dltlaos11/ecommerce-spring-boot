@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -22,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
+import kr.hhplus.be.server.coupon.dto.AsyncIssueResult;
 import kr.hhplus.be.server.coupon.dto.AvailableCouponResponse;
 import kr.hhplus.be.server.coupon.dto.CouponValidationResponse;
 import kr.hhplus.be.server.coupon.dto.IssuedCouponResponse;
@@ -82,34 +84,52 @@ class CouponServiceTest {
         }
 
         @Test
-        @DisplayName("쿠폰 발급 성공 - 유효한 쿠폰으로 발급할 때 성공한다")
+        @DisplayName("쿠폰 발급 성공 - 발급 수량을 원자적으로 늘리고 사용자 쿠폰을 저장한다")
         void 쿠폰발급_성공() {
                 // Given
                 Long couponId = 1L;
                 Long userId = 1L;
                 Coupon coupon = createTestCoupon(couponId, "신규 가입 쿠폰", Coupon.DiscountType.FIXED, "5000", 100, 10);
 
-                IssuedCouponResponse expectedResponse = new IssuedCouponResponse(1L, couponId, userId, "신규 가입 쿠폰",
-                                "FIXED", BigDecimal.valueOf(5000), null, BigDecimal.ZERO,
-                                LocalDateTime.now().plusDays(30),
-                                LocalDateTime.now(), "AVAILABLE");
-
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenReturn(expectedResponse);
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(coupon));
+                when(userCouponRepository.findByUserIdAndCouponId(userId, couponId))
+                                .thenReturn(Optional.empty());
+                when(couponRepository.increaseIssuedQuantity(couponId)).thenReturn(true);
+                when(userCouponRepository.save(any(UserCoupon.class)))
+                                .thenReturn(createTestUserCoupon(1L, userId, couponId));
 
                 // When
                 IssuedCouponResponse response = couponService.issueCoupon(couponId, userId);
 
-                // Then - 비즈니스 결과에 집중
+                // Then
                 assertAll("쿠폰 발급 결과 검증",
-                                () -> assertThat(response).isNotNull(),
                                 () -> assertThat(response.couponId()).isEqualTo(couponId),
                                 () -> assertThat(response.userId()).isEqualTo(userId),
                                 () -> assertThat(response.couponName()).isEqualTo("신규 가입 쿠폰"),
                                 () -> assertThat(response.status()).isEqualTo("AVAILABLE"));
 
-                // 비즈니스 핵심만 검증: 발급이 일어났는지만 확인
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                // 수량은 엔티티를 고쳐 저장하지 않고 원자적 UPDATE로 늘린다 (비동기 발급과 같은 기준)
+                verify(couponRepository).increaseIssuedQuantity(couponId);
+                verify(couponRepository, never()).save(any(Coupon.class));
+                verify(userCouponRepository).save(any(UserCoupon.class));
+        }
+
+        @Test
+        @DisplayName("쿠폰 발급 실패 - 원자적 증가가 거부되면(소진) 사용자 쿠폰을 저장하지 않는다")
+        void 쿠폰발급_실패_원자적소진() {
+                // Given: 미리 읽은 쿠폰은 여유가 있어 보이지만, 그 사이 다른 경로가 마지막 수량을 가져감
+                Long couponId = 1L;
+                Long userId = 1L;
+                Coupon coupon = createTestCoupon(couponId, "선착순 쿠폰", Coupon.DiscountType.FIXED, "5000", 10, 9);
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(coupon));
+                when(userCouponRepository.findByUserIdAndCouponId(userId, couponId)).thenReturn(Optional.empty());
+                when(couponRepository.increaseIssuedQuantity(couponId)).thenReturn(false);
+
+                // When & Then
+                assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
+                                .isInstanceOf(kr.hhplus.be.server.coupon.exception.CouponExhaustedException.class);
+
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
         }
 
         @Test
@@ -119,14 +139,13 @@ class CouponServiceTest {
                 Long couponId = 999L;
                 Long userId = 1L;
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.empty());
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(CouponNotFoundException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                verify(couponRepository).findById(couponId);
         }
 
         @Test
@@ -138,14 +157,17 @@ class CouponServiceTest {
                 Coupon coupon = createTestCoupon(couponId, "신규 가입 쿠폰", Coupon.DiscountType.FIXED, "5000", 100, 10);
                 UserCoupon existingUserCoupon = createTestUserCoupon(1L, userId, couponId);
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new CouponAlreadyIssuedException(ErrorCode.COUPON_ALREADY_ISSUED));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(coupon));
+                when(userCouponRepository.findByUserIdAndCouponId(userId, couponId))
+                                .thenReturn(Optional.of(existingUserCoupon));
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(CouponAlreadyIssuedException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                // 중복 발급 차단 시 저장은 일어나지 않아야 함
+                verify(couponRepository, never()).save(any(Coupon.class));
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
         }
 
         @Test
@@ -159,15 +181,13 @@ class CouponServiceTest {
                                      // 모두
                                      // 발급됨
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new kr.hhplus.be.server.coupon.exception.CouponExhaustedException(
-                                                ErrorCode.COUPON_EXHAUSTED));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(exhaustedCoupon));
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(kr.hhplus.be.server.coupon.exception.CouponExhaustedException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                verify(couponRepository, never()).save(any(Coupon.class));
         }
 
         @Test
@@ -178,15 +198,13 @@ class CouponServiceTest {
                 Long userId = 1L;
                 Coupon expiredCoupon = createExpiredCoupon(couponId, "만료된 쿠폰");
 
-                when(couponRepository.issueWithTransaction(eq(couponId), eq(userId), any()))
-                                .thenThrow(new kr.hhplus.be.server.coupon.exception.CouponExpiredException(
-                                                ErrorCode.COUPON_EXPIRED));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(expiredCoupon));
 
                 // When & Then
                 assertThatThrownBy(() -> couponService.issueCoupon(couponId, userId))
                                 .isInstanceOf(kr.hhplus.be.server.coupon.exception.CouponExpiredException.class);
 
-                verify(couponRepository).issueWithTransaction(eq(couponId), eq(userId), any());
+                verify(couponRepository, never()).save(any(Coupon.class));
         }
 
         @Test
@@ -305,33 +323,41 @@ class CouponServiceTest {
         }
 
         @Test
-        @DisplayName("쿠폰 사용 성공 - 유효한 쿠폰으로 사용할 때 할인 금액을 반환한다")
+        @DisplayName("쿠폰 사용 성공 - 원자적으로 사용 처리하고 할인 금액을 반환한다")
         void 쿠폰사용_성공() {
-                // Given
+                // Given: 5000원 정액 할인
                 Long userId = 1L;
                 Long couponId = 1L;
-                BigDecimal orderAmount = new BigDecimal("100000");
-
-                // 5000원 정액 할인
                 Coupon coupon = createTestCoupon(couponId, "5000원 할인", Coupon.DiscountType.FIXED, "5000", 100, 10);
-                UserCoupon userCoupon = createTestUserCoupon(1L, userId, couponId);
-
                 when(userCouponRepository.findByUserIdAndCouponId(userId, couponId))
-                                .thenReturn(Optional.of(userCoupon));
+                                .thenReturn(Optional.of(createTestUserCoupon(1L, userId, couponId)));
                 when(couponRepository.findById(couponId)).thenReturn(Optional.of(coupon));
-                when(userCouponRepository.save(any(UserCoupon.class))).thenReturn(userCoupon);
+                when(userCouponRepository.markUsed(userId, couponId)).thenReturn(true);
 
                 // When
-                BigDecimal discountAmount = couponService.useCoupon(userId, couponId, orderAmount);
+                BigDecimal discountAmount = couponService.useCoupon(userId, couponId, new BigDecimal("100000"));
 
-                // Then
+                // Then: 상태를 읽어 use() 후 저장하지 않는다 (동시 주문이 모두 "사용 가능"을 볼 수 있음)
                 assertThat(discountAmount).isEqualByComparingTo(new BigDecimal("5000"));
-                assertThat(userCoupon.getStatus()).isEqualTo(UserCoupon.CouponStatus.USED);
-                assertThat(userCoupon.getUsedAt()).isNotNull();
+                verify(userCouponRepository).markUsed(userId, couponId);
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
+        }
 
-                verify(userCouponRepository).findByUserIdAndCouponId(userId, couponId);
-                verify(couponRepository).findById(couponId);
-                verify(userCouponRepository).save(userCoupon);
+        @Test
+        @DisplayName("쿠폰 사용 실패 - 다른 주문이 먼저 사용했으면 원자적 사용이 거부되고 예외가 발생한다")
+        void 쿠폰사용_실패_이미사용() {
+                // Given: 미리 읽은 보유 쿠폰은 사용 가능 상태지만, 그 사이 다른 주문이 사용함
+                Long userId = 1L;
+                Long couponId = 1L;
+                when(userCouponRepository.findByUserIdAndCouponId(userId, couponId))
+                                .thenReturn(Optional.of(createTestUserCoupon(1L, userId, couponId)));
+                when(couponRepository.findById(couponId)).thenReturn(Optional.of(
+                                createTestCoupon(couponId, "5000원 할인", Coupon.DiscountType.FIXED, "5000", 100, 10)));
+                when(userCouponRepository.markUsed(userId, couponId)).thenReturn(false);
+
+                // When & Then
+                assertThatThrownBy(() -> couponService.useCoupon(userId, couponId, new BigDecimal("100000")))
+                                .isInstanceOf(kr.hhplus.be.server.coupon.exception.CouponAlreadyUsedException.class);
         }
 
         @Test
@@ -373,6 +399,45 @@ class CouponServiceTest {
         /**
          * 테스트용 Coupon 객체 생성 헬퍼 메서드
          */
+        @Test
+        @DisplayName("비동기 발급 확정: 처음 온 메시지는 수량을 올리고 발급한다")
+        void 비동기발급확정_발급() {
+                when(userCouponRepository.findByUserIdAndCouponId(1L, 10L)).thenReturn(Optional.empty());
+                when(couponRepository.increaseIssuedQuantity(10L)).thenReturn(true);
+                when(userCouponRepository.save(any(UserCoupon.class))).thenReturn(createTestUserCoupon(100L, 1L, 10L));
+
+                AsyncIssueResult result = couponService.confirmAsyncIssue(10L, 1L);
+
+                assertThat(result.outcome()).isEqualTo(AsyncIssueResult.Outcome.ISSUED);
+                assertThat(result.userCouponId()).isEqualTo(100L);
+        }
+
+        @Test
+        @DisplayName("비동기 발급 확정: 재전달된 메시지는 수량을 건드리지 않고 이미 발급됨을 돌려준다")
+        void 비동기발급확정_이미발급() {
+                when(userCouponRepository.findByUserIdAndCouponId(1L, 10L))
+                                .thenReturn(Optional.of(createTestUserCoupon(100L, 1L, 10L)));
+
+                AsyncIssueResult result = couponService.confirmAsyncIssue(10L, 1L);
+
+                assertThat(result.outcome()).isEqualTo(AsyncIssueResult.Outcome.ALREADY_ISSUED);
+                assertThat(result.userCouponId()).isEqualTo(100L);
+                verify(couponRepository, never()).increaseIssuedQuantity(anyLong());
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
+        }
+
+        @Test
+        @DisplayName("비동기 발급 확정: DB 기준 소진이면 예외 없이 소진을 돌려주고 저장하지 않는다")
+        void 비동기발급확정_소진() {
+                when(userCouponRepository.findByUserIdAndCouponId(1L, 10L)).thenReturn(Optional.empty());
+                when(couponRepository.increaseIssuedQuantity(10L)).thenReturn(false);
+
+                AsyncIssueResult result = couponService.confirmAsyncIssue(10L, 1L);
+
+                assertThat(result.outcome()).isEqualTo(AsyncIssueResult.Outcome.EXHAUSTED);
+                verify(userCouponRepository, never()).save(any(UserCoupon.class));
+        }
+
         private Coupon createTestCoupon(Long id, String name, Coupon.DiscountType discountType,
                         String discountValue, Integer totalQuantity, Integer issuedQuantity) {
                 Coupon coupon = new Coupon(

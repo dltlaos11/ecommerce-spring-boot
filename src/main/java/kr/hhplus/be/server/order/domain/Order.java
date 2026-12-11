@@ -2,6 +2,8 @@ package kr.hhplus.be.server.order.domain;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
@@ -91,6 +93,18 @@ public class Order {
     /**
      * 새 주문 생성용 생성자
      */
+    /**
+     * 주문 번호 생성 (ORD-yyyyMMdd-XXXXXXXX)
+     *
+     * 결제는 주문 저장보다 먼저 일어나므로(잔액 부족이면 재고 차감 전에 빨리 실패), 번호를 저장 전에 만들어
+     * 결제 이력과 주문에 같은 번호를 쓴다. 과거에는 결제 시점에 번호가 없어 이력에 TEMP_{사용자}_{시각}이 남았다.
+     */
+    public static String newOrderNumber() {
+        String datePrefix = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String randomSuffix = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        return String.format("ORD-%s-%s", datePrefix, randomSuffix);
+    }
+
     public Order(String orderNumber, Long userId, BigDecimal totalAmount,
             BigDecimal discountAmount, BigDecimal finalAmount, Long couponId) {
         this.orderNumber = orderNumber;
@@ -112,16 +126,6 @@ public class Order {
             throw new IllegalStateException("대기 중인 주문만 완료할 수 있습니다.");
         }
         this.status = OrderStatus.COMPLETED;
-    }
-
-    /**
-     * 주문 취소 처리
-     */
-    public void cancel() {
-        if (this.status == OrderStatus.COMPLETED) {
-            throw new IllegalStateException("완료된 주문은 취소할 수 없습니다.");
-        }
-        this.status = OrderStatus.CANCELLED;
     }
 
     /**

@@ -57,7 +57,7 @@ public class UserBalance {
     // 잔액 관련 상수
     private static final BigDecimal MIN_CHARGE_AMOUNT = new BigDecimal("1000");
     private static final BigDecimal MAX_CHARGE_AMOUNT = new BigDecimal("1000000");
-    private static final BigDecimal MAX_BALANCE_LIMIT = new BigDecimal("10000000");
+    public static final BigDecimal MAX_BALANCE_LIMIT = new BigDecimal("10000000");
 
     // ======================== 생성자 ========================
 
@@ -100,32 +100,6 @@ public class UserBalance {
         }
 
         this.balance = this.balance.subtract(amount);
-    }
-
-    /**
-     * 잔액 충분 여부 확인
-     */
-    public boolean hasEnoughBalance(BigDecimal amount) {
-        if (amount == null)
-            return false;
-        return this.balance.compareTo(amount) >= 0;
-    }
-
-    /**
-     * 잔액 복구 (결제 실패 시)
-     */
-    public void refund(BigDecimal amount) {
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("복구 금액은 0보다 커야 합니다.");
-        }
-
-        BigDecimal newBalance = this.balance.add(amount);
-
-        if (newBalance.compareTo(MAX_BALANCE_LIMIT) > 0) {
-            this.balance = MAX_BALANCE_LIMIT;
-        } else {
-            this.balance = newBalance;
-        }
     }
 
     // ======================== JPA를 위한 setter (package-private)
@@ -200,7 +174,11 @@ public class UserBalance {
 
     // ======================== 비즈니스 로직 헬퍼 ========================
 
-    private void validateChargeAmount(BigDecimal amount) {
+    /**
+     * 충전 금액 규칙 검증 (최소·최대 1회 충전 금액).
+     * 잔액을 원자적 UPDATE로 바꾸는 경로에서도 같은 규칙을 쓰도록 공개한다.
+     */
+    public static void validateChargeAmount(BigDecimal amount) {
         if (amount == null) {
             throw new InvalidChargeAmountException(ErrorCode.INVALID_CHARGE_AMOUNT);
         }

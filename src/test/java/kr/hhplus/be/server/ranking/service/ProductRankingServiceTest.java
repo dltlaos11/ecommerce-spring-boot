@@ -57,7 +57,7 @@ class ProductRankingServiceTest {
                 1L, 100L, 1001L, "테스트 상품", 3, LocalDateTime.now()
         );
         
-        String expectedKey = "ranking:product:daily:" + LocalDate.now();
+        String expectedKey = "ranking:{product}:daily:" + LocalDate.now();
 
         // When
         rankingService.handleOrderCompleted(event);
@@ -74,7 +74,7 @@ class ProductRankingServiceTest {
         when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
         
         int limit = 5;
-        String dailyKey = "ranking:product:daily:" + LocalDate.now();
+        String dailyKey = "ranking:{product}:daily:" + LocalDate.now();
         
         // Redis에서 반환될 랭킹 데이터 Mock
         ZSetOperations.TypedTuple<Object> tuple1 = 
@@ -82,7 +82,9 @@ class ProductRankingServiceTest {
         ZSetOperations.TypedTuple<Object> tuple2 = 
                 ZSetOperations.TypedTuple.of("1002", 8.0);
         
-        Set<ZSetOperations.TypedTuple<Object>> mockRankings = Set.of(tuple1, tuple2);
+        // Set.of는 순회 순서가 JVM마다 랜덤 → 실제 Redis처럼 랭킹 순서를 보존해야 함
+        Set<ZSetOperations.TypedTuple<Object>> mockRankings = new java.util.LinkedHashSet<>(
+                java.util.List.of(tuple1, tuple2));
         
         when(zSetOperations.reverseRangeWithScores(dailyKey, 0, limit - 1))
                 .thenReturn(mockRankings);
@@ -125,10 +127,10 @@ class ProductRankingServiceTest {
         
         int limit = 3;
         LocalDate today = LocalDate.now();
-        String weeklyKey = "ranking:product:3days:" + today;
-        String day1Key = "ranking:product:daily:" + today;
-        String day2Key = "ranking:product:daily:" + today.minusDays(1);
-        String day3Key = "ranking:product:daily:" + today.minusDays(2);
+        String weeklyKey = "ranking:{product}:3days:" + today;
+        String day1Key = "ranking:{product}:daily:" + today;
+        String day2Key = "ranking:{product}:daily:" + today.minusDays(1);
+        String day3Key = "ranking:{product}:daily:" + today.minusDays(2);
 
         // ZUNIONSTORE 결과 Mock
         ZSetOperations.TypedTuple<Object> tuple = 
@@ -164,7 +166,7 @@ class ProductRankingServiceTest {
         when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
         
         Long productId = 1001L;
-        String dailyKey = "ranking:product:daily:" + LocalDate.now();
+        String dailyKey = "ranking:{product}:daily:" + LocalDate.now();
         
         when(zSetOperations.reverseRank(dailyKey, productId.toString()))
                 .thenReturn(2L); // 0-based index에서 2는 3위
@@ -181,7 +183,7 @@ class ProductRankingServiceTest {
     void clearRankingData_ShouldDeleteRedisKey() {
         // Given
         LocalDate date = LocalDate.of(2024, 1, 1);
-        String expectedKey = "ranking:product:daily:" + date;
+        String expectedKey = "ranking:{product}:daily:" + date;
 
         // When
         rankingService.clearRankingData(date);
@@ -197,7 +199,7 @@ class ProductRankingServiceTest {
         when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
         
         int limit = 10;
-        String dailyKey = "ranking:product:daily:" + LocalDate.now();
+        String dailyKey = "ranking:{product}:daily:" + LocalDate.now();
         
         when(zSetOperations.reverseRangeWithScores(dailyKey, 0, limit - 1))
                 .thenReturn(Set.of());

@@ -57,6 +57,10 @@ dependencies {
     // Database
 	runtimeOnly("com.mysql:mysql-connector-j")
 
+	// 스키마 마이그레이션 (db/migration/V*__*.sql)
+	implementation("org.flywaydb:flyway-core")
+	implementation("org.flywaydb:flyway-mysql")
+
     // Test
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 	
@@ -65,6 +69,9 @@ dependencies {
 	testImplementation("org.testcontainers:junit-jupiter")
 	testImplementation("org.testcontainers:mysql")
 	testImplementation("org.testcontainers:testcontainers")
+
+	// 아키텍처 규칙 테스트 (패키지 순환 의존 금지)
+	testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
 	
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 	
@@ -83,7 +90,7 @@ tasks.withType<Test> {
 	
 	// 테스트 실행 설정
 	maxParallelForks = 1 // 순차 실행으로 안정성 확보
-	forkEvery = 1 // 각 테스트 클래스마다 새로운 JVM
+	// forkEvery를 두지 않는다: 통합 테스트가 하나의 JVM에서 컨텍스트·컨테이너를 한 번만 띄우고 공유한다 (@IntegrationTest)
 	
 	// 메모리 설정 증가
 	minHeapSize = "1g"

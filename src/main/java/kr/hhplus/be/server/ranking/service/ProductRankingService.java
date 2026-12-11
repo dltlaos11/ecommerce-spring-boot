@@ -36,8 +36,13 @@ public class ProductRankingService {
     private final ProductService productService;
 
     // Redis 키 패턴
-    private static final String DAILY_RANKING_KEY_PREFIX = "ranking:product:daily:";
-    private static final String WEEKLY_RANKING_KEY_PREFIX = "ranking:product:3days:";
+    // {product}는 Redis 클러스터 해시 태그다. 중괄호 안의 문자열로만 슬롯을 정하므로 날짜가 달라도 모든 랭킹 키가
+    // 같은 슬롯(같은 노드)에 모인다. 3일 랭킹의 ZUNIONSTORE는 여러 키를 함께 다루는 명령이라, 키가 서로 다른
+    // 슬롯에 있으면 클러스터에서 CROSSSLOT 오류가 난다. (실측: 과거 키 ranking:product:daily:* 는 날짜마다 슬롯이
+    // 달라 실패했고, 아래 catch가 당일 랭킹으로 대체해 "3일 랭킹"이 조용히 당일 데이터를 보여줬다)
+    // 대가: 랭킹 데이터가 한 노드에 몰린다. 상품 수만큼의 작은 ZSet이라 문제가 되지 않는 규모다.
+    private static final String DAILY_RANKING_KEY_PREFIX = "ranking:{product}:daily:";
+    private static final String WEEKLY_RANKING_KEY_PREFIX = "ranking:{product}:3days:";
 
     /**
      * 주문 완료 이벤트 처리 - 랭킹 메트릭 수집

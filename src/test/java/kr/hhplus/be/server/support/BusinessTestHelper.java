@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +29,8 @@ import kr.hhplus.be.server.product.dto.ProductResponse;
  * - "What"에 집중, "How"는 숨김
  */
 @Component
+@Lazy // TestRestTemplate은 webEnvironment=RANDOM_PORT 컨텍스트에만 존재
+     // → 실제 주입되는 테스트에서만 빈 생성 (MOCK 컨텍스트 로딩 실패 방지)
 public class BusinessTestHelper {
 
     private final TestRestTemplate restTemplate;

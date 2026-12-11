@@ -1,5 +1,7 @@
 package kr.hhplus.be.server.ranking.integration;
 
+
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.order.event.OrderCompletedEvent;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
@@ -9,11 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -27,9 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 
  * Redis TestContainer와 함께 실제 Redis 동작을 검증
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("test")
-@Testcontainers
+@IntegrationTest
 @Transactional
 class RankingIntegrationTest {
 
@@ -202,7 +199,7 @@ class RankingIntegrationTest {
         rankingService.handleOrderCompleted(event);
 
         // Then: TTL 확인
-        String dailyKey = "ranking:product:daily:" + LocalDate.now();
+        String dailyKey = "ranking:{product}:daily:" + LocalDate.now();
         Long ttl = redisTemplate.getExpire(dailyKey);
         
         // TTL이 설정되어 있고, 5일 이내인지 확인

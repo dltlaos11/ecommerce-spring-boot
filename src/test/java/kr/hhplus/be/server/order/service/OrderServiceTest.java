@@ -15,8 +15,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+
+import kr.hhplus.be.server.common.outbox.OutboxEventRecorder;
+import kr.hhplus.be.server.order.event.OrderDataPlatformEvent;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import kr.hhplus.be.server.order.domain.Order;
 import kr.hhplus.be.server.order.domain.OrderItem;
@@ -62,6 +66,11 @@ class OrderServiceTest {
     @Mock
     private ProductService productService;
 
+    // 과거에는 이벤트 발행기를 목으로 넣지 않아 null이었는데, 발행 예외를 서비스가 삼켜서 테스트가 통과했다.
+    // Outbox 기록 실패는 이제 삼키지 않으므로(이벤트 없는 주문 방지) 목이 필요하다.
+    @Mock
+    private OutboxEventRecorder outboxEventRecorder;
+
     @InjectMocks
     private OrderService orderService;
 
@@ -84,9 +93,12 @@ class OrderServiceTest {
         Map<Long, ProductResponse> productInfoMap = Map.of(
                 1L, new ProductResponse(1L, "테스트 노트북", new BigDecimal("75000"), 10, LocalDateTime.now()));
 
-        // Mock 설정
-        Order mockOrder = createTestOrder(1L, "ORD-TEST-001", userId, totalAmount, discountAmount, finalAmount);
-        when(orderRepository.save(any(Order.class))).thenReturn(mockOrder);
+        // Mock 설정: JPA의 save처럼 저장한 그 객체에 ID만 붙여 돌려준다
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
+            Order order = invocation.getArgument(0);
+            ReflectionTestUtils.setField(order, "id", 1L);
+            return order;
+        });
 
         OrderItem mockOrderItem = createTestOrderItem(1L, 1L, 1L, "테스트 노트북", new BigDecimal("75000"), 2);
         when(orderItemRepository.save(any(OrderItem.class))).thenReturn(mockOrderItem);
@@ -96,12 +108,12 @@ class OrderServiceTest {
 
         // When
         OrderResponse response = orderService.createOrderWithProductInfo(
-                request, totalAmount, discountAmount, finalAmount, productInfoMap);
+                "ORD-20261210-TEST0001", request, totalAmount, discountAmount, finalAmount, productInfoMap);
 
         // Then
         assertThat(response).isNotNull();
         assertThat(response.orderId()).isEqualTo(1L);
-        assertThat(response.orderNumber()).isEqualTo("ORD-TEST-001");
+        assertThat(response.orderNumber()).isEqualTo("ORD-20261210-TEST0001"); // UseCase가 넘긴 번호 그대로 저장
         assertThat(response.userId()).isEqualTo(userId);
         assertThat(response.totalAmount()).isEqualByComparingTo(totalAmount);
         assertThat(response.discountAmount()).isEqualByComparingTo(discountAmount);
@@ -110,7 +122,8 @@ class OrderServiceTest {
         assertThat(response.items()).hasSize(1);
 
         // Mock 호출 검증
-        verify(orderRepository, times(2)).save(any(Order.class)); // 생성 + 완료 처리로 2번 호출
+        verify(orderRepository).save(argThat(order -> order.getStatus() == Order.OrderStatus.COMPLETED)); // 완료 상태로 한 번에 저장
+        verify(outboxEventRecorder).record(any(OrderDataPlatformEvent.class)); // 주문과 같은 트랜잭션으로 Outbox 기록
         verify(orderItemRepository).save(any(OrderItem.class));
         verify(paymentRepository).save(any(Payment.class));
     }
@@ -195,70 +208,6 @@ class OrderServiceTest {
     }
 
     @Test
-    @DisplayName("주문 번호로 조회 성공")
-    void 주문번호로조회_성공() {
-        // Given
-        String orderNumber = "ORD-TEST-001";
-        Order mockOrder = createTestOrder(1L, orderNumber, 1L,
-                new BigDecimal("100000"), BigDecimal.ZERO, new BigDecimal("100000"));
-
-        List<OrderItem> mockOrderItems = List.of(
-                createTestOrderItem(1L, 1L, 1L, "상품1", new BigDecimal("100000"), 1));
-
-        when(orderRepository.findByOrderNumber(orderNumber)).thenReturn(Optional.of(mockOrder));
-        when(orderItemRepository.findByOrderId(1L)).thenReturn(mockOrderItems);
-
-        // When
-        OrderResponse response = orderService.getOrderByNumber(orderNumber);
-
-        // Then
-        assertThat(response).isNotNull();
-        assertThat(response.orderNumber()).isEqualTo(orderNumber);
-
-        verify(orderRepository).findByOrderNumber(orderNumber);
-        verify(orderItemRepository).findByOrderId(1L);
-    }
-
-    @Test
-    @DisplayName("주문 취소 성공")
-    void 주문취소_성공() {
-        // Given
-        Long orderId = 1L;
-        Order mockOrder = createTestOrder(orderId, "ORD-TEST-001", 1L,
-                new BigDecimal("100000"), BigDecimal.ZERO, new BigDecimal("100000"));
-
-        // Reflection으로 상태를 PENDING으로 설정
-        setOrderStatus(mockOrder, Order.OrderStatus.PENDING);
-
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(mockOrder));
-        when(orderRepository.save(any(Order.class))).thenReturn(mockOrder);
-
-        // When
-        orderService.cancelOrder(orderId);
-
-        // Then
-        assertThat(mockOrder.getStatus()).isEqualTo(Order.OrderStatus.CANCELLED);
-
-        verify(orderRepository).findById(orderId);
-        verify(orderRepository).save(mockOrder);
-    }
-
-    @Test
-    @DisplayName("주문 취소 실패 - 존재하지 않는 주문")
-    void 주문취소_실패_주문없음() {
-        // Given
-        Long nonExistentOrderId = 999L;
-        when(orderRepository.findById(nonExistentOrderId)).thenReturn(Optional.empty());
-
-        // When & Then
-        assertThatThrownBy(() -> orderService.cancelOrder(nonExistentOrderId))
-                .isInstanceOf(OrderNotFoundException.class);
-
-        verify(orderRepository).findById(nonExistentOrderId);
-        verify(orderRepository, never()).save(any());
-    }
-
-    @Test
     @DisplayName("주문 상품 정보 검증 - ProductService 연동 없이 미리 조회된 정보 사용")
     void 주문상품정보_검증() {
         // Given
@@ -280,7 +229,7 @@ class OrderServiceTest {
 
         // When
         OrderResponse response = orderService.createOrderWithProductInfo(
-                request, new BigDecimal("100000"), BigDecimal.ZERO, new BigDecimal("100000"), productInfoMap);
+                "ORD-20261210-TEST0001", request, new BigDecimal("100000"), BigDecimal.ZERO, new BigDecimal("100000"), productInfoMap);
 
         // Then
         assertThat(response.items()).hasSize(1);
@@ -313,7 +262,7 @@ class OrderServiceTest {
 
         // When
         orderService.createOrderWithProductInfo(
-                request, new BigDecimal("50000"), BigDecimal.ZERO, new BigDecimal("50000"), productInfoMap);
+                "ORD-20261210-TEST0001", request, new BigDecimal("50000"), BigDecimal.ZERO, new BigDecimal("50000"), productInfoMap);
 
         // Then
         verify(paymentRepository).save(any(Payment.class));

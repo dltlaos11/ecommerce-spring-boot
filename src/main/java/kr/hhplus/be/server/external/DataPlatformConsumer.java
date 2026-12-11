@@ -1,117 +1,94 @@
 package kr.hhplus.be.server.external;
 
+import java.time.Duration;
+
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.stereotype.Component;
 
+import kr.hhplus.be.server.external.dataplatform.DataPlatformClient;
+import kr.hhplus.be.server.external.dataplatform.DataPlatformResponse;
 import kr.hhplus.be.server.order.event.OrderDataPlatformEvent;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 외부 데이터 플랫폼 Mock Consumer
- * 
- * - 주문 완료 이벤트를 Kafka로부터 수신
- * - 외부 데이터 플랫폼으로의 데이터 전송 시뮬레이션
- * - Consumer 멱등성 보장 및 에러 처리
+ * 주문 완료 이벤트 → 외부 데이터 플랫폼 전송 컨슈머
+ *
+ * 데이터 플랫폼으로 가는 유일한 경로다. 과거에는 커밋 후 리스너가 직접 호출하는 경로가 하나 더 있어
+ * 같은 주문이 두 번 전송됐고, 그 경로는 실패를 로그만 남기고 버렸다.
+ *
+ * 멱등성: Kafka는 at-least-once라 같은 메시지가 다시 올 수 있다. 전송에 성공한 eventId를 Redis에 기록하고,
+ * 다시 오면 건너뛴다. "처리 중" 선점(SET NX)은 쓰지 않는다. 선점한 컨슈머가 죽으면 넘겨받은 컨슈머가
+ * 선점 표시를 보고 건너뛰어 메시지가 유실되기 때문이다. 대신 동시에 재전달된 경우 드물게 두 번 전송될 수 있고,
+ * 이는 외부 호출이라 완전히 막을 수 없다(eventId를 함께 보내 받는 쪽에서도 거를 수 있게 한다).
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class DataPlatformConsumer {
 
-    /**
-     * 주문 완료 이벤트 처리
-     * 
-     * - Consumer는 반드시 멱등성을 보장해야 함
-     * - 처리 실패 시 자동 재시도 (Spring Kafka 기본 설정)
-     * - 비즈니스 로직은 최대한 단순하게 유지
-     */
+    static final String SENT_KEY_PREFIX = "dataplatform:sent:";
+
+    // Kafka 기본 보관 기간(7일)과 맞춘다. auto.offset.reset=earliest로 다시 읽힐 수 있는 범위다.
+    private static final Duration SENT_TTL = Duration.ofDays(7);
+
+    private final DataPlatformClient dataPlatformClient;
+    private final StringRedisTemplate redisTemplate;
+
+    // order-completed는 로드밸런싱을 위해 키 없이(null) 발행된다(KafkaEventPublisher.generatePartitionKey).
+    // 키 헤더를 필수로 받으면 메서드 호출 자체가 실패해, 재시도 후 모든 주문 이벤트가 버려진다.
     @KafkaListener(topics = "${kafka.topics.order-completed}", groupId = "${kafka.consumer-groups.data-platform}", concurrency = "${app.kafka.listeners.data-platform.concurrency:3}")
     public void handleOrderCompleted(
             @Payload OrderDataPlatformEvent event,
-            @Header(name = KafkaHeaders.RECEIVED_KEY) String key,
+            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false) String key,
             @Header(name = KafkaHeaders.RECEIVED_PARTITION) int partition,
-            @Header(name = KafkaHeaders.OFFSET) long offset,
-            @Header(name = "eventId", required = false) String eventId) {
+            @Header(name = KafkaHeaders.OFFSET) long offset) {
         log.info("📊 데이터 플랫폼 주문 완료 이벤트 수신: " +
                 "eventId={}, orderId={}, partition={}, offset={}",
-                eventId, event.orderId(), partition, offset);
+                event.eventId(), event.orderId(), partition, offset);
 
+        if (isAlreadySent(event.eventId())) {
+            log.info("⚠️ 이미 전송된 이벤트 스킵: eventId={}, orderId={}", event.eventId(), event.orderId());
+            return;
+        }
+
+        log.info("🚀 외부 API 전송: orderId={}, userId={}, amount={}, items={}",
+                event.orderId(), event.userId(), event.totalAmount(), event.orderItems().size());
+
+        DataPlatformResponse response = dataPlatformClient.sendEventData(event);
+        if (!response.success()) {
+            // DefaultErrorHandler가 재시도하고, 끝내 실패하면 DLT로 보낸다.
+            throw new IllegalStateException("데이터 플랫폼 전송 실패: " + response.message());
+        }
+
+        markSent(event.eventId());
+        log.info("✅ 데이터 플랫폼 전송 완료: orderId={}, amount={}", event.orderId(), event.totalAmount());
+    }
+
+    /**
+     * Redis를 조회하지 못하면 전송한다. 유실보다 중복이 낫다.
+     */
+    private boolean isAlreadySent(String eventId) {
         try {
-            // 중복 처리 체크 (실무에서는 Redis나 DB로 중복 체크)
-            if (isAlreadyProcessed(eventId, event.orderId())) {
-                log.info("⚠️ 이미 처리된 이벤트 스킵: eventId={}, orderId={}",
-                        eventId, event.orderId());
-                return;
-            }
-
-            // 외부 데이터 플랫폼으로 데이터 전송 시뮬레이션
-            sendToDataPlatform(event);
-
-            // 처리 완료 기록 (실무에서는 처리 상태 저장)
-            markAsProcessed(eventId, event.orderId());
-
-            log.info("✅ 데이터 플랫폼 전송 완료: orderId={}, amount={}",
-                    event.orderId(), event.totalAmount());
-
+            return Boolean.TRUE.equals(redisTemplate.hasKey(SENT_KEY_PREFIX + eventId));
         } catch (Exception e) {
-            log.error("💥 데이터 플랫폼 처리 실패: eventId={}, orderId={}",
-                    eventId, event.orderId(), e);
-
-            // Spring Kafka의 기본 재시도 메커니즘에 의해 자동 재시도
-            // 최종 실패 시 DLQ(Dead Letter Queue)로 이동
-            throw new RuntimeException("데이터 플랫폼 처리 실패", e);
+            log.warn("전송 기록 조회 실패, 전송을 진행합니다: eventId={}", eventId, e);
+            return false;
         }
     }
 
     /**
-     * 외부 데이터 플랫폼으로 데이터 전송 (Mock)
+     * 기록에 실패해도 전송은 이미 끝났으므로 예외를 던지지 않는다 (던지면 재시도로 또 전송된다).
      */
-    private void sendToDataPlatform(OrderDataPlatformEvent event) {
-        // 실무에서는 HTTP API 호출이나 다른 메시징 시스템 사용
-        log.info("🚀 외부 API 전송 시뮬레이션: " +
-                "orderId={}, userId={}, amount={}, items={}",
-                event.orderId(), event.userId(),
-                event.totalAmount(), event.orderItems().size());
-
-        // API 호출 지연 시뮬레이션 (실제로는 네트워크 I/O)
-        simulateApiCall();
-    }
-
-    /**
-     * API 호출 지연 시뮬레이션
-     */
-    private void simulateApiCall() {
+    private void markSent(String eventId) {
         try {
-            // 100-300ms 랜덤 지연으로 실제 API 호출 시뮬레이션
-            Thread.sleep(100 + (long) (Math.random() * 200));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("API 호출 중단됨", e);
+            redisTemplate.opsForValue().set(SENT_KEY_PREFIX + eventId, "1", SENT_TTL);
+        } catch (Exception e) {
+            log.warn("전송 기록 저장 실패(전송은 완료됨): eventId={}", eventId, e);
         }
-    }
-
-    /**
-     * 중복 처리 체크 (Mock 구현)
-     * 실무에서는 Redis나 데이터베이스로 구현
-     */
-    private boolean isAlreadyProcessed(String eventId, Long orderId) {
-        // Mock: 5% 확률로 중복 처리로 간주 (테스트용)
-        boolean isDuplicate = Math.random() < 0.05;
-
-        if (isDuplicate) {
-            log.info("🔄 중복 처리 시뮬레이션: eventId={}, orderId={}", eventId, orderId);
-        }
-
-        return isDuplicate;
-    }
-
-    /**
-     * 처리 완료 기록 (Mock 구현)
-     */
-    private void markAsProcessed(String eventId, Long orderId) {
-        // Mock: 로그만 남김 (실무에서는 Redis/DB 저장)
-        log.debug("📝 처리 완료 기록: eventId={}, orderId={}", eventId, orderId);
     }
 }

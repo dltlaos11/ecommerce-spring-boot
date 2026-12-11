@@ -2,10 +2,8 @@ package kr.hhplus.be.server.coupon.repository;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.function.Supplier;
 
 import kr.hhplus.be.server.coupon.domain.Coupon;
-import kr.hhplus.be.server.coupon.dto.IssuedCouponResponse;
 
 /**
  * 쿠폰 저장소 인터페이스 (Domain Layer)
@@ -42,20 +40,12 @@ public interface CouponRepository {
     Coupon save(Coupon coupon);
 
     /**
-     * 쿠폰 삭제
+     * 발급 수량을 원자적으로 1 늘린다. 총량 미만일 때만 늘린다.
+     *
+     * @return 늘렸으면 true, 소진됐거나 없는 쿠폰이면 false
      */
-    void delete(Coupon coupon);
-
-    /**
-     * ID로 쿠폰 삭제
-     */
-    void deleteById(Long id);
-
-    /**
-     * 트랜잭션 범위에서 쿠폰 발급 처리 (인프라 레이어로 이동된 트랜잭션)
-     */
-    IssuedCouponResponse issueWithTransaction(Long couponId, Long userId, 
-            Supplier<IssuedCouponResponse> issueCouponLogic);
+    boolean increaseIssuedQuantity(Long couponId);
 
     // 비관적 락 메서드 제거 - 분산락으로 대체
+    // issueWithTransaction 제거 - 트랜잭션 경계는 Service 레이어에서 관리 (저장소는 도메인 모델만 다룬다)
 }

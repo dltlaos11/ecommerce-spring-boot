@@ -34,7 +34,17 @@ public interface DomainEvent {
     }
     
     /**
-     * 이벤트의 집계 루트 ID (파티셔닝에 사용)
+     * 이벤트의 집계 루트 ID
      */
     String getAggregateId();
+
+    /**
+     * Kafka 메시지 키. 같은 키는 같은 파티션으로 가서 그 키끼리만 순서가 보장된다.
+     * null이면 파티셔너가 분산한다(Sticky 방식, 라운드로빈 아님).
+     *
+     * 순서가 정말 필요한 단위로만 정한다. 필요 없는 순서를 지키면 병렬성만 잃는다.
+     */
+    default String getPartitionKey() {
+        return null;
+    }
 }

@@ -11,7 +11,7 @@ import jakarta.validation.constraints.NotNull;
 public record CreateOrderRequest(
                 @NotNull(message = "사용자 ID는 필수입니다.") @Schema(description = "사용자 ID", example = "1") Long userId,
 
-                @NotEmpty(message = "주문 상품은 최소 1개 이상이어야 합니다.") @Valid @Schema(description = "주문 상품 목록") List<OrderItemRequest> items,
+                @NotEmpty(message = "주문 상품은 최소 1개 이상이어야 합니다.") @Valid @Schema(description = "주문 상품 목록", example = "[{\"productId\": 1, \"quantity\": 2}, {\"productId\": 3, \"quantity\": 1}]") List<OrderItemRequest> items,
 
-                @Schema(description = "사용할 쿠폰 ID", example = "123") Long couponId) {
+                @Schema(description = "사용할 쿠폰 ID (없으면 생략)", example = "1", nullable = true) Long couponId) {
 }
