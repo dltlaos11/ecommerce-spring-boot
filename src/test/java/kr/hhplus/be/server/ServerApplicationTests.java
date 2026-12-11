@@ -1,35 +1,18 @@
 package kr.hhplus.be.server;
 
-import org.springframework.context.annotation.Import;
-
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
-import org.testcontainers.containers.MySQLContainer;
+
+import kr.hhplus.be.server.common.test.IntegrationTest;
 
 /**
- * 기본 애플리케이션 컨텍스트 로드 테스트
- * 
- * 수정사항:
- * - TestContainers 설정 추가
- * - @Import 제거 (자동 감지)
+ * 애플리케이션 컨텍스트가 뜨는지 (컨테이너는 TestcontainersConfiguration이 띄운다)
+ *
+ * 과거에는 선언만 하고 시작하지 않는 MySQL 컨테이너 필드가 있었고, 머리말은 "@Import 제거"라면서 @Import가 붙어 있었다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-// @Testcontainers
-@ActiveProfiles("test")
+@IntegrationTest
 class ServerApplicationTests {
-
-	// @Container
-	// @ServiceConnection
-	static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0")
-			.withDatabaseName("testdb")
-			.withUsername("test")
-			.withPassword("test");
 
 	@Test
 	void contextLoads() {
-		// Spring Boot 애플리케이션이 정상적으로 시작되는지 테스트
 	}
 }

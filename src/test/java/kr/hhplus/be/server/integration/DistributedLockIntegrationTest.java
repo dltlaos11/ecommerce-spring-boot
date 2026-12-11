@@ -15,16 +15,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import kr.hhplus.be.server.common.test.UniqueIds;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.balance.application.ChargeBalanceCommand;
 import kr.hhplus.be.server.balance.application.ChargeBalanceUseCase;
 import kr.hhplus.be.server.balance.domain.UserBalance;
 import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import kr.hhplus.be.server.coupon.application.IssueCouponUseCase;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.repository.CouponRepository;
@@ -42,9 +40,7 @@ import lombok.extern.slf4j.Slf4j;
  * - 실제 동시성 제어 검증
  */
 @Slf4j
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class DistributedLockIntegrationTest {
 
     @Autowired
@@ -79,14 +75,14 @@ class DistributedLockIntegrationTest {
     void setUp() {
         // 테스트 데이터 생성 - Setter 사용 금지 원칙 준수
         testProduct = testDataHelper.createTestProduct();
-        testUserBalance = testDataHelper.createTestUserBalance(1L);
+        testUserBalance = testDataHelper.createTestUserBalance(UniqueIds.nextUserId());
         testCoupon = testDataHelper.createTestCoupon();
     }
 
     @AfterEach
     void tearDown() {
-        // 각 테스트 후 데이터 정리는 하지 않음 (실제 동시성 테스트를 위해)
-        // TestContainers가 자동으로 격리를 제공
+        // 데이터를 정리하지 않는다. 테스트 사이에 격리가 없으므로(같은 DB를 다른 테스트·클래스와 공유)
+        // 각 테스트는 고정값을 가정하지 말고 시작 상태를 직접 읽어야 한다 (아래 동시 충전 테스트 참고)
     }
 
     @Test
@@ -102,11 +98,12 @@ class DistributedLockIntegrationTest {
         java.util.Queue<String> failureTypes = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
         // 테스트용 사용자들 미리 생성 (Setter 사용 금지 원칙 준수)
-        testDataHelper.createMultipleUserBalances(threadCount, BigDecimal.valueOf(100000));
+        long firstUserId = UniqueIds.nextUserIdBlock(threadCount);
+        testDataHelper.createMultipleUserBalances(firstUserId, threadCount, BigDecimal.valueOf(100000));
 
         // When
         for (int i = 0; i < threadCount; i++) {
-            final long userId = i + 1;
+            final long userId = firstUserId + i;
             executorService.submit(() -> {
                 try {
 
@@ -158,7 +155,7 @@ class DistributedLockIntegrationTest {
 
         int ordersPerGroup = 20;
         int threadCount = ordersPerGroup * 2;
-        long firstUserId = 9001L;
+        long firstUserId = UniqueIds.nextUserIdBlock(40);
         for (int i = 0; i < threadCount; i++) {
             testDataHelper.createUserBalanceWithAmount(firstUserId + i, BigDecimal.valueOf(100000));
         }
@@ -212,7 +209,7 @@ class DistributedLockIntegrationTest {
     void 트랜잭션_안에서_락을_잡으면_거부한다() {
         // Given: 호출하는 쪽이 먼저 트랜잭션을 연 상황 (트랜잭션 → 락 순서)
         // 이대로 실행되면 락이 커밋보다 먼저 풀려, 다른 요청이 커밋 전 값을 읽는다
-        long userId = 9501L;
+        long userId = UniqueIds.nextUserId();
         testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(10_000));
 
         // When & Then
@@ -227,11 +224,12 @@ class DistributedLockIntegrationTest {
     }
 
     @Test
-    @DisplayName("순서 안전장치: 같은 메서드에 락과 트랜잭션이 함께 있으면 @Order로 락이 먼저라 정상 동작한다")
-    void 같은_메서드의_락과_트랜잭션은_정상_동작한다() {
-        // Given: 주문 UseCase는 @DistributedLock과 @Transactional이 같은 메서드에 붙어 있다.
-        // 락 Aspect가 HIGHEST_PRECEDENCE로 바깥에 있으므로, 안전장치가 확인하는 시점엔 트랜잭션이 아직 없다
-        long userId = 9502L;
+    @DisplayName("순서 안전장치: UseCase가 락을 먼저 잡고 트랜잭션은 그 안에서 열면, 안전장치에 걸리지 않고 정상 동작한다")
+    void 락을_먼저_잡고_트랜잭션을_열면_정상_동작한다() {
+        // Given: 주문 UseCase는 @DistributedLock으로 락을 잡고, 쓰기 구간만 TransactionTemplate으로 연다.
+        // 안전장치가 확인하는 시점(락 획득 직전)엔 트랜잭션이 없어야 한다. 위 테스트(트랜잭션 안에서 락 → 거부)의 정상 경로 짝이다.
+        // 과거 주석은 "@DistributedLock과 @Transactional이 같은 메서드에 붙어 있다"였지만, 지금은 ArchitectureTest가 그 조합을 금지한다
+        long userId = UniqueIds.nextUserId();
         testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(100_000));
         Product product = testDataHelper.createTestProduct("순서 확인 상품", BigDecimal.valueOf(10_000), 10);
 
@@ -253,9 +251,11 @@ class DistributedLockIntegrationTest {
         AtomicInteger successCount = new AtomicInteger();
         AtomicInteger failCount = new AtomicInteger();
 
+        long firstUserId = UniqueIds.nextUserIdBlock(threadCount);
+
         // When
         for (int i = 0; i < threadCount; i++) {
-            final long userId = i + 1;
+            final long userId = firstUserId + i;
             executorService.submit(() -> {
                 try {
                     issueCouponUseCase.execute(

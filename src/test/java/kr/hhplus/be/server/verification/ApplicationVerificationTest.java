@@ -7,14 +7,12 @@ import java.math.BigDecimal;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 
+import kr.hhplus.be.server.common.test.IntegrationTest;
+import kr.hhplus.be.server.common.test.UniqueIds;
 import kr.hhplus.be.server.balance.application.ChargeBalanceCommand;
 import kr.hhplus.be.server.balance.application.ChargeBalanceUseCase;
 import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
 
@@ -25,9 +23,7 @@ import kr.hhplus.be.server.product.repository.ProductRepository;
  * UseCase 결과의 isNotNull, 같은 트랜잭션 안에서 저장 직후 findById(1차 캐시라 DB에 가지 않는다).
  * 도메인 규칙은 ProductTest·UserBalanceTest·CouponTest로 옮겼다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 @DisplayName("애플리케이션 설정 검증")
 class ApplicationVerificationTest {
 
@@ -54,7 +50,7 @@ class ApplicationVerificationTest {
     @Test
     @DisplayName("충전 UseCase는 자기 트랜잭션을 열고 커밋한다 (호출 쪽 트랜잭션 없이도 DB에 남는다)")
     void 충전은_커밋된다() {
-        Long userId = System.currentTimeMillis() % 100000 + 777L;
+        Long userId = UniqueIds.nextUserId();
 
         var response = chargeBalanceUseCase.execute(new ChargeBalanceCommand(userId, new BigDecimal("25000")));
 

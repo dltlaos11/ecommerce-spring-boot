@@ -15,12 +15,10 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 
+import kr.hhplus.be.server.common.test.UniqueIds;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import kr.hhplus.be.server.coupon.application.IssueCouponCommand;
 import kr.hhplus.be.server.coupon.application.IssueCouponUseCase;
 import kr.hhplus.be.server.coupon.consumer.CouponIssueConsumer;
@@ -46,9 +44,7 @@ import lombok.extern.slf4j.Slf4j;
  * 경우를 자원별로 검증한다.
  */
 @Slf4j
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class SharedResourceConsistencyIntegrationTest {
 
     @Autowired
@@ -73,7 +69,7 @@ class SharedResourceConsistencyIntegrationTest {
     void 같은_사용자의_동시_주문은_잔액을_정확히_차감한다() throws Exception {
         // Given: 상품이 서로 달라 상품 락은 겹치지 않는다. 잔액이라는 같은 자원만 공유한다.
         // 과거 실측: 5건이 425,000원을 결제했는데 잔액은 120,000원만 줄었다.
-        long userId = 9101L;
+        long userId = UniqueIds.nextUserId();
         testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(1_000_000));
 
         List<Product> products = new ArrayList<>();
@@ -102,7 +98,7 @@ class SharedResourceConsistencyIntegrationTest {
     void 쿠폰_한_장은_동시_주문에서도_한_번만_쓰인다() throws Exception {
         // Given: 쿠폰 1장, 서로 다른 상품 주문 3건이 같은 쿠폰을 동시에 사용
         // 과거 실측: 쿠폰 1장이 주문 2건에 모두 할인으로 적용됐다.
-        long userId = 9201L;
+        long userId = UniqueIds.nextUserId();
         testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(1_000_000));
         Coupon coupon = testDataHelper.createLimitedCoupon(10);
         issueCouponUseCase.execute(new IssueCouponCommand(coupon.getId(), userId));
@@ -137,14 +133,16 @@ class SharedResourceConsistencyIntegrationTest {
         // Given: 총량 10장 중 6장을 비동기 경로(컨슈머)로 발급
         // 과거: 컨슈머가 issued_quantity를 올리지 않아, 동기 경로는 여전히 10장이 남았다고 봤다.
         Coupon coupon = testDataHelper.createLimitedCoupon(10);
-        for (long userId = 9301L; userId <= 9306L; userId++) {
+        long asyncUsers = UniqueIds.nextUserIdBlock(6);
+        for (long userId = asyncUsers; userId < asyncUsers + 6; userId++) {
             couponIssueConsumer.handleCouponIssue(
                     CouponIssueEvent.create(coupon.getId(), userId, null), "user:" + userId, 0, 0L, null);
         }
 
         // When: 다른 사용자 10명이 동기 경로로 동시에 발급 시도
         List<Long> syncUsers = new ArrayList<>();
-        for (long userId = 9401L; userId <= 9410L; userId++) {
+        long syncUserStart = UniqueIds.nextUserIdBlock(10);
+        for (long userId = syncUserStart; userId < syncUserStart + 10; userId++) {
             syncUsers.add(userId);
         }
         runConcurrently(syncUsers.stream()
@@ -170,7 +168,7 @@ class SharedResourceConsistencyIntegrationTest {
         // 과거: 늦게 INSERT한 쪽이 유니크 제약에 걸리면 이를 일반 실패로 처리해 예외를 던지고 요청 상태를 FAILED로 덮었다.
         // (실제 Kafka에서는 재시도가 COMPLETED로 되돌려 놓지만, 그 사이 사용자는 '실패'를 보고 성공 건이 DLT 후보가 된다)
         Coupon coupon = testDataHelper.createLimitedCoupon(100);
-        long userId = 9501L;
+        long userId = UniqueIds.nextUserId();
         String requestId = java.util.UUID.randomUUID().toString();
         CouponIssueEvent event = CouponIssueEvent.create(coupon.getId(), userId, requestId);
 

@@ -22,8 +22,7 @@ public class TestcontainersConfiguration {
         return new MySQLContainer<>(DockerImageName.parse("mysql:8.0"))
                 .withDatabaseName("hhplus")
                 .withUsername("test")
-                .withPassword("test")
-                .withReuse(true);
+                .withPassword("test");
     }
 
     /**
@@ -39,8 +38,7 @@ public class TestcontainersConfiguration {
         for (int attempt = 1; attempt <= 3; attempt++) {
             GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7.2.4-alpine"))
                     .withExposedPorts(6379)
-                    .withCommand("redis-server --appendonly no")
-                    .withReuse(true);
+                    .withCommand("redis-server --appendonly no");
             redis.start();
             String reply = ping(redis.getHost(), redis.getMappedPort(6379));
             if ("+PONG".equals(reply)) {

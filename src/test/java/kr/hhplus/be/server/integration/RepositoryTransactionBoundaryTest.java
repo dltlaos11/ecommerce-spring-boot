@@ -8,13 +8,10 @@ import java.math.BigDecimal;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
 
@@ -24,9 +21,7 @@ import kr.hhplus.be.server.product.repository.ProductRepository;
  * 저장소 구현체는 트랜잭션을 선언하지 않는다. 과거에는 메서드마다 @Transactional이 있어서,
  * 호출 측이 트랜잭션을 빠뜨려도 원자적 차감이 혼자 커밋되며 조용히 "동작"했다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class RepositoryTransactionBoundaryTest {
 
     @Autowired

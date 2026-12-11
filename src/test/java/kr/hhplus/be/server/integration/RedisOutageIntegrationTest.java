@@ -11,15 +11,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 
+import kr.hhplus.be.server.common.test.UniqueIds;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.balance.repository.UserBalanceRepository;
 import kr.hhplus.be.server.common.lock.DistributedLockException;
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import kr.hhplus.be.server.order.application.CreateOrderCommand;
 import kr.hhplus.be.server.order.application.CreateOrderUseCase;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
@@ -41,9 +39,7 @@ import lombok.extern.slf4j.Slf4j;
  * - 분산락이 필요한 쓰기(주문)는 빠르게 실패하고, DB에는 아무것도 남지 않는다 (락 없이 진행하면 동시성 보호가 사라짐)
  */
 @Slf4j
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class RedisOutageIntegrationTest {
 
     @Autowired
@@ -127,7 +123,7 @@ class RedisOutageIntegrationTest {
     @Test
     @DisplayName("Redis가 응답하지 않으면 주문은 분산락을 못 잡아 실패하고, DB에는 아무것도 남지 않는다")
     void Redis_장애_시_주문은_실패하고_DB는_그대로다() {
-        long userId = 9801L;
+        long userId = UniqueIds.nextUserId();
         testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(100_000));
         Product product = testDataHelper.createTestProduct("장애 주문 상품", BigDecimal.valueOf(1_000), 10);
         pauseRedis();

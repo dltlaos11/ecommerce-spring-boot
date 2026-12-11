@@ -10,12 +10,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.ranking.dto.PopularProductResponse;
 import kr.hhplus.be.server.ranking.service.PopularProductService;
 
@@ -25,9 +22,7 @@ import kr.hhplus.be.server.ranking.service.PopularProductService;
  * 과거 구현은 주문 항목 전체를 읽어 자바에서 걸렀기 때문에 목(mock)으로 findAll만 흉내 내도 테스트가 됐다.
  * 이제 집계가 쿼리에 있으므로 실제 DB로 검증한다. created_at을 과거로 넣으려고 JdbcTemplate으로 직접 적재한다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class PopularProductServiceIntegrationTest {
 
     @Autowired

@@ -5,12 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
+import kr.hhplus.be.server.common.test.UniqueIds;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.coupon.consumer.CouponIssueDltConsumer;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
@@ -27,9 +25,7 @@ import kr.hhplus.be.server.support.TestDataHelper;
  * 테스트 프로파일에는 Kafka 브로커가 없어, 요청 단계에서 발행된 이벤트를 컨슈머가 처리하지 않는다.
  * 즉 "Redis에서는 당첨, DB에는 미저장"인 상태가 그대로 만들어지고, 거기에 DLT 컨슈머를 직접 호출한다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class CouponIssueDltIntegrationTest {
 
     @Autowired
@@ -49,7 +45,7 @@ class CouponIssueDltIntegrationTest {
         // Given: Redis에서 당첨 (재고 10 → 9, 발급 기록 추가)
         Coupon coupon = testDataHelper.createLimitedCoupon(10);
         redisCouponService.initializeCouponStock(coupon.getId());
-        long userId = 9601L;
+        long userId = UniqueIds.nextUserId();
         AsyncCouponIssueResponse response = redisCouponService.requestCouponIssueAsync(
                 new AsyncCouponIssueRequest(userId, coupon.getId()));
         assertThat(redisCouponService.getCurrentStock(coupon.getId())).isEqualTo(9);
@@ -78,7 +74,7 @@ class CouponIssueDltIntegrationTest {
         // Given: Redis 당첨 + DB에도 저장됨 (마지막 실패가 DB 커밋 이후에 난 경우)
         Coupon coupon = testDataHelper.createLimitedCoupon(10);
         redisCouponService.initializeCouponStock(coupon.getId());
-        long userId = 9602L;
+        long userId = UniqueIds.nextUserId();
         AsyncCouponIssueResponse response = redisCouponService.requestCouponIssueAsync(
                 new AsyncCouponIssueRequest(userId, coupon.getId()));
         UserCoupon saved = userCouponRepository.save(new UserCoupon(userId, coupon.getId()));

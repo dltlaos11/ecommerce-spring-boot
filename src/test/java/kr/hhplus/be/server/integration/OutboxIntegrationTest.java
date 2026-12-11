@@ -11,17 +11,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import kr.hhplus.be.server.common.test.UniqueIds;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.common.outbox.OutboxEvent;
 import kr.hhplus.be.server.common.outbox.OutboxEventRecorder;
 import kr.hhplus.be.server.common.outbox.OutboxEventRepository;
 import kr.hhplus.be.server.common.outbox.OutboxRelay;
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
 import kr.hhplus.be.server.order.application.CreateOrderCommand;
 import kr.hhplus.be.server.order.application.CreateOrderUseCase;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
@@ -37,9 +35,7 @@ import kr.hhplus.be.server.support.TestDataHelper;
  * 테스트 프로파일에는 브로커가 없어 주기 발행기(OutboxRelayScheduler)는 꺼져 있다.
  * 발행 로직(OutboxRelay)은 직접 호출하며, 이때 발행기는 SpringEventPublisher다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class OutboxIntegrationTest {
 
     @Autowired
@@ -65,7 +61,7 @@ class OutboxIntegrationTest {
     @Test
     @DisplayName("주문하면 같은 트랜잭션으로 주문 항목이 담긴 이벤트가 Outbox에 PENDING으로 기록된다")
     void 주문하면_Outbox에_기록된다() {
-        long userId = 9701L;
+        long userId = UniqueIds.nextUserId();
         testDataHelper.createUserBalanceWithAmount(userId, BigDecimal.valueOf(100_000));
         Product product = testDataHelper.createTestProduct("Outbox 상품", BigDecimal.valueOf(10_000), 10);
 

@@ -56,11 +56,6 @@ kafka:
     coupon-issue: "coupon-issue-consumer-group"
     data-platform: "data-platform-consumer-group"
 
-# TestContainers 설정
-testcontainers:
-  reuse:
-    enable: true
-
 # Swagger 비활성화 (테스트 환경)
 springdoc:
   api-docs:

@@ -1,6 +1,6 @@
 package kr.hhplus.be.server.integration;
 
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.product.cache.ProductCacheService;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
@@ -10,10 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.util.Optional;
@@ -26,9 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * - Cache-Aside Pattern 검증
  * - TTL 및 무효화 검증
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 // 테스트 전체를 트랜잭션으로 감싸지 않는다. 캐시 매니저가 transactionAware라 트랜잭션 안의 캐시 저장·삭제는
 // 커밋 후에 일어나는데, 테스트 트랜잭션은 끝에 롤백되므로 캐시가 영영 보이지 않는다(운영의 조회와도 다른 조건).
 class CacheIntegrationTest {

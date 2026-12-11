@@ -1,8 +1,8 @@
 package kr.hhplus.be.server.coupon.integration;
 
-import org.springframework.context.annotation.Import;
 
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
+import kr.hhplus.be.server.common.test.UniqueIds;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueRequest;
 import kr.hhplus.be.server.coupon.dto.AsyncCouponIssueResponse;
@@ -13,11 +13,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -33,10 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 
  * Redis TestContainer와 함께 실제 Redis 동작을 검증
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
-@Testcontainers
+@IntegrationTest
 @Transactional
 class AsyncCouponIntegrationTest {
 
@@ -82,7 +76,7 @@ class AsyncCouponIntegrationTest {
     @DisplayName("비동기 쿠폰 발급 요청 시 Redis에서 재고를 선점하고 PENDING 상태를 반환한다")
     void requestCouponIssueAsync_ShouldReserveStockAndReturnPending() {
         // Given
-        Long userId = 1L;
+        Long userId = UniqueIds.nextUserId();
         AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(userId, testCoupon.getId());
 
         // When
@@ -144,7 +138,7 @@ class AsyncCouponIntegrationTest {
     @DisplayName("중복 발급 방지가 정상 동작한다")
     void duplicateIssueRequest_ShouldBeRejected() {
         // Given
-        Long userId = 1L;
+        Long userId = UniqueIds.nextUserId();
         AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(userId, testCoupon.getId());
 
         // When: 첫 번째 요청 성공
@@ -165,7 +159,7 @@ class AsyncCouponIntegrationTest {
         String stockKey = "coupon:stock:" + testCoupon.getId();
         redisTemplate.opsForValue().set(stockKey, "0");
 
-        Long userId = 1L;
+        Long userId = UniqueIds.nextUserId();
         AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(userId, testCoupon.getId());
 
         // When & Then
@@ -179,7 +173,7 @@ class AsyncCouponIntegrationTest {
     @DisplayName("요청 상태 조회가 정상 동작한다")
     void getRequestStatus_ShouldReturnCorrectStatus() {
         // Given
-        Long userId = 1L;
+        Long userId = UniqueIds.nextUserId();
         AsyncCouponIssueRequest request = new AsyncCouponIssueRequest(userId, testCoupon.getId());
 
         // When

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import kr.hhplus.be.server.common.test.UniqueIds;
 import kr.hhplus.be.server.balance.dto.BalanceResponse;
 import kr.hhplus.be.server.balance.service.BalanceService;
 import kr.hhplus.be.server.common.test.IntegrationTestBase;
@@ -65,7 +66,7 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
     @DisplayName("분산락을 통한 동시 잔액 충전 정합성 검증")
     void testDistributedLockBalance() throws Exception {
         // Given
-        Long userId = 999L;
+        Long userId = UniqueIds.nextUserId();
         BigDecimal chargeAmount = new BigDecimal("10000");
         int concurrentUsers = 10;
         

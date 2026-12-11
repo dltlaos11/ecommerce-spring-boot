@@ -3,17 +3,13 @@ package kr.hhplus.be.server.common.test;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.MySQLContainer;
 
 import jakarta.persistence.EntityManager;
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
 
 /**
  * HTTP 통합 테스트 기본 클래스 (실제 서버를 무작위 포트로 띄우고 TestRestTemplate으로 호출)
@@ -23,9 +19,7 @@ import kr.hhplus.be.server.config.TestcontainersConfiguration;
  * 컨테이너가 많을수록 호스트 포트도 많이 쓰는데, 원인을 확정하지 못한 일시 실패(Redis 포트에 HTTP 서버가 응답)가
  * 이 클래스를 상속한 테스트에서만 두 번 나와 정리했다. 실패 시에는 포트 정보를 남긴다(logContainerStatus).
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 public abstract class IntegrationTestBase {
 
     @Autowired
@@ -56,8 +50,15 @@ public abstract class IntegrationTestBase {
         }
     }
 
+    /**
+     * JVM 안에서 겹치지 않는 사용자 ID
+     *
+     * 테스트 클래스들이 하나의 DB를 공유하므로 ID가 겹치면 남의 데이터를 보게 된다.
+     * 과거에는 "현재 시각(ms) % 100000 + 1000"이라 같은 ms에 부르면 같은 값이 나오고, 100초마다 값이 돌아오고,
+     * 다른 테스트의 고정 ID(1, 9801 등)와 범위가 겹쳤다. 고정 ID와 겹치지 않는 높은 범위에서 1씩 증가시킨다.
+     */
     protected Long generateUniqueUserId() {
-        return System.currentTimeMillis() % 100000 + 1000;
+        return UniqueIds.nextUserId();
     }
 
     protected String generateUniqueProductName(String baseName) {

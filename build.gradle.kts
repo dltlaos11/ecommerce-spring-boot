@@ -90,7 +90,7 @@ tasks.withType<Test> {
 	
 	// 테스트 실행 설정
 	maxParallelForks = 1 // 순차 실행으로 안정성 확보
-	forkEvery = 1 // 각 테스트 클래스마다 새로운 JVM
+	// forkEvery를 두지 않는다: 통합 테스트가 하나의 JVM에서 컨텍스트·컨테이너를 한 번만 띄우고 공유한다 (@IntegrationTest)
 	
 	// 메모리 설정 증가
 	minHeapSize = "1g"

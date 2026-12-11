@@ -8,12 +8,9 @@ import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import kr.hhplus.be.server.config.TestcontainersConfiguration;
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
 import kr.hhplus.be.server.product.service.ProductService;
@@ -24,9 +21,7 @@ import kr.hhplus.be.server.product.service.ProductService;
  * 재고 차감 트랜잭션 안에서 캐시를 지우면, 커밋 전에 들어온 조회가 캐시를 못 찾고 DB에서
  * 아직 커밋되지 않은(= 차감 전) 재고를 읽어 다시 캐시에 넣는다. 커밋 뒤에도 캐시는 TTL 동안 틀린 값을 준다.
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-@ActiveProfiles("test")
+@IntegrationTest
 class CacheEvictAfterCommitTest {
 
     @Autowired
