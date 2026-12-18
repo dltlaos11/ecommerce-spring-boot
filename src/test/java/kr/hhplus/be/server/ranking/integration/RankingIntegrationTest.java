@@ -15,6 +15,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -29,6 +30,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @IntegrationTest
 @Transactional
 class RankingIntegrationTest {
+
+    // 앱과 같은 시간대(KST)로 날짜 키를 만든다. LocalDate.now()(테스트 JVM은 UTC)를 쓰면 KST 0~9시에 날짜가 달라 실패한다
+    @Autowired
+    private Clock clock;
 
     @Autowired
     private ProductRankingService rankingService;
@@ -182,7 +187,7 @@ class RankingIntegrationTest {
         assertThat(beforeClear).hasSize(1);
 
         // When: 랭킹 데이터 초기화
-        rankingService.clearRankingData(LocalDate.now());
+        rankingService.clearRankingData(LocalDate.now(clock));
 
         // Then: 데이터가 삭제되었는지 확인
         List<ProductRankingResponse> afterClear = rankingService.getDailyTopProducts(10);
@@ -199,7 +204,7 @@ class RankingIntegrationTest {
         rankingService.handleOrderCompleted(event);
 
         // Then: TTL 확인
-        String dailyKey = "ranking:{product}:daily:" + LocalDate.now();
+        String dailyKey = "ranking:{product}:daily:" + LocalDate.now(clock);
         Long ttl = redisTemplate.getExpire(dailyKey);
         
         // TTL이 설정되어 있고, 5일 이내인지 확인

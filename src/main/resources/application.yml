@@ -78,6 +78,10 @@ logging:
     org.hibernate.SQL: DEBUG # SQL 쿼리 로그
     org.hibernate.type.descriptor.sql.BasicBinder: TRACE # 파라미터 로그
 
+# 날짜 경계(랭킹의 "오늘", 인기 상품의 "최근 N일")의 기준 시간대. JVM 기본 시간대와 무관하게 이 값을 따른다 (TimeConfig)
+app:
+  time-zone: Asia/Seoul
+
 ---
 # 동시성 테스트 프로필
 spring:

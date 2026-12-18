@@ -54,18 +54,20 @@ public class RankingController {
 
     /**
      * 3일 집계 인기 상품 TOP 랭킹 조회
-     * 
-     * @param limit 조회할 상품 수 (기본값: 10)
+     *
+     * @param limit 조회할 상품 수 (기본값: 5, 요구사항 "최근 3일 상위 5개")
      */
     @GetMapping("/products/weekly")
     @Operation(summary = "3일 집계 인기 상품 TOP 조회", description = """
-            오늘·어제·그저께 3일치 판매 수량을 합산한 상위 상품을 반환합니다.
+            오늘·어제·그저께 3일치 판매 수량을 합산한 상위 상품을 반환합니다. 기본값은 요구사항대로 **상위 5개**입니다.
             (경로가 weekly이지만 실제 집계 기간은 **3일**입니다)
+            같은 기준을 주문 기록(DB)으로 집계하는 API는 `GET /api/v1/products/popular`입니다.
+            날짜는 KST 기준이고, 동점은 같은 순위이며 같은 순위 안에서는 상품 ID 순입니다(정확히 N개로 자름).
 
             동작: 일간 키 3개를 `ZUNIONSTORE`로 합산해 `ranking:{product}:3days:{today}`에 저장 후 조회
             """)
     public CommonResponse<List<ProductRankingResponse>> getWeeklyTopProducts(
-            @Parameter(description = "조회할 상품 수", example = "10") @RequestParam(defaultValue = "10") int limit) {
+            @Parameter(description = "조회할 상품 수", example = "5") @RequestParam(defaultValue = "5") int limit) {
         
         log.info("📊 3일 집계 TOP 랭킹 조회 요청: limit={}", limit);
         

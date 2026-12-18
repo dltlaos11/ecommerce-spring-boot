@@ -33,13 +33,15 @@ public class PopularProductController {
 
     @GetMapping("/popular")
     @Operation(summary = "인기 상품 조회", description = """
-            기간 내 판매 수량 기준 상위 N개 상품을 주문 기록(DB)으로 집계합니다.
+            기간 내 판매 수량 기준 상위 N개 상품을 주문 기록(DB)으로 집계합니다. 기본값은 요구사항대로 **최근 3일, 상위 5개**입니다.
 
-            실시간 랭킹은 `GET /api/v1/ranking/products/daily`(Redis Sorted Set)를 사용하세요.
+            주문 기록이 원천이라 정확하지만 조회할 때마다 집계합니다.
+            같은 기준(3일·5개)의 실시간 버전은 `GET /api/v1/ranking/products/weekly`(Redis Sorted Set, 주문 커밋 직후 반영)입니다.
+            "최근 N일"은 KST 달력 기준(오늘 포함 N일 전 0시부터)입니다. 동점은 같은 순위이고, 같은 순위 안에서는 상품 ID 순입니다.
             """)
     public CommonResponse<List<PopularProductResponse>> getPopularProducts(
             @Parameter(description = "조회할 상품 개수", example = "5") @RequestParam(defaultValue = "5") int limit,
-            @Parameter(description = "조회 기간 (일)", example = "7") @RequestParam(defaultValue = "30") int days) {
+            @Parameter(description = "조회 기간 (일)", example = "3") @RequestParam(defaultValue = "3") int days) {
 
         if (limit <= 0 || limit > 100) {
             throw new IllegalArgumentException("조회 개수는 1-100 사이여야 합니다.");
