@@ -3,6 +3,8 @@ package kr.hhplus.be.server.product.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -19,10 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import kr.hhplus.be.server.order.domain.OrderItem;
-import kr.hhplus.be.server.order.repository.OrderItemRepository;
 import kr.hhplus.be.server.product.domain.Product;
-import kr.hhplus.be.server.product.dto.PopularProductResponse;
 import kr.hhplus.be.server.product.dto.ProductResponse;
 import kr.hhplus.be.server.product.exception.InsufficientStockException;
 import kr.hhplus.be.server.product.exception.ProductNotFoundException;
@@ -50,9 +49,6 @@ class ProductServiceTest {
 
     @Mock
     private ProductRepository productRepository; // 가짜 Repository
-
-    @Mock
-    private OrderItemRepository orderItemRepository;
 
     @Mock
     private ProductCacheService productCacheService;
@@ -156,75 +152,60 @@ class ProductServiceTest {
     }
 
     @Test
-    @DisplayName("재고 차감 성공 - 충분한 재고가 있을 때 재고가 정상적으로 차감된다")
+    @DisplayName("재고 차감 성공 - DB 원자적 차감이 성공하면 캐시를 무효화한다")
     void 재고차감_성공() {
-        // Given
+        // Given: 원자적 UPDATE가 1행을 바꿈 (재고 충분)
         Long productId = 1L;
-        Product product = createTestProduct(productId, "테스트 상품", "10000", 10);
+        when(productRepository.decreaseStock(productId, 3)).thenReturn(true);
 
-        // findById 호출 시 상품 반환 (분산락은 AOP에서 처리)
-        when(productRepository.findById(productId)).thenReturn(Optional.of(product));
-
-        // save 호출 시 저장된 상품 그대로 반환
-        when(productRepository.save(any(Product.class))).thenReturn(product);
-
-        // When: 3개 차감
+        // When
         productService.reduceStock(productId, 3);
 
-        // Then: 재고가 7개로 줄어들었는지 확인
-        assertThat(product.getStockQuantity()).isEqualTo(7);
+        // Then: "읽고 → 계산하고 → 저장"하지 않는다 (그 사이에 다른 트랜잭션이 끼어들 수 있음)
+        verify(productRepository, never()).save(any());
 
-        // Mock 호출 검증
-        verify(productRepository).findById(productId);
-        verify(productRepository).save(product);
-        verify(productCacheService).evictProductCache(productId);
-
-        // 호출 순서 검증
         var inOrder = inOrder(productRepository, productCacheService);
-        inOrder.verify(productRepository).findById(productId);
-        inOrder.verify(productRepository).save(product);
+        inOrder.verify(productRepository).decreaseStock(productId, 3);
         inOrder.verify(productCacheService).evictProductCache(productId);
     }
 
     @Test
-    @DisplayName("재고 차감 실패 - 재고보다 많은 수량을 차감하려 할 때 예외가 발생한다")
+    @DisplayName("재고 차감 실패 - 재고가 부족하면 예외가 발생하고 캐시는 그대로 둔다")
     void 재고차감_실패_재고부족() {
-        // Given: 재고가 5개인 상품
+        // Given: 원자적 UPDATE가 0행 (재고 5 < 요청 10)
         Long productId = 1L;
         Product product = createTestProduct(productId, "테스트 상품", "10000", 5);
-
+        when(productRepository.decreaseStock(productId, 10)).thenReturn(false);
         when(productRepository.findById(productId)).thenReturn(Optional.of(product));
 
-        // When & Then: 10개 차감 시도 → 예외 발생
+        // When & Then
         assertThatThrownBy(() -> productService.reduceStock(productId, 10))
-                .isInstanceOf(InsufficientStockException.class);
+                .isInstanceOf(InsufficientStockException.class)
+                .hasMessageContaining("현재 재고 5");
 
-        // 재고는 변하지 않아야 함
-        assertThat(product.getStockQuantity()).isEqualTo(5);
-
-        // save는 호출되지 않아야 함 (예외 발생으로 중단됨)
-        verify(productRepository, never()).save(any());
+        verify(productCacheService, never()).evictProductCache(any());
     }
 
     @Test
-    @DisplayName("재고 복구 성공 - 주문 취소 시 재고가 정상적으로 복구된다")
-    void 재고복구_성공() {
-        // Given
-        Long productId = 1L;
-        Product product = createTestProduct(productId, "테스트 상품", "10000", 7);
+    @DisplayName("재고 차감 실패 - 없는 상품이면 재고 부족이 아니라 상품 없음 예외가 발생한다")
+    void 재고차감_실패_없는상품() {
+        // Given: 원자적 UPDATE는 없는 상품에도 0행을 반환하므로 사유를 구분해야 한다
+        Long productId = 999L;
+        when(productRepository.decreaseStock(productId, 1)).thenReturn(false);
+        when(productRepository.findById(productId)).thenReturn(Optional.empty());
 
-        when(productRepository.findById(productId)).thenReturn(Optional.of(product));
-        when(productRepository.save(any(Product.class))).thenReturn(product);
+        // When & Then
+        assertThatThrownBy(() -> productService.reduceStock(productId, 1))
+                .isInstanceOf(ProductNotFoundException.class);
+    }
 
-        // When: 3개 복구
-        productService.restoreStock(productId, 3);
+    @Test
+    @DisplayName("재고 차감 실패 - 차감 수량이 0 이하면 DB를 호출하지 않는다")
+    void 재고차감_실패_잘못된수량() {
+        assertThatThrownBy(() -> productService.reduceStock(1L, 0))
+                .isInstanceOf(IllegalArgumentException.class);
 
-        // Then: 재고가 10개로 늘어났는지 확인
-        assertThat(product.getStockQuantity()).isEqualTo(10);
-
-        verify(productRepository).findById(productId);
-        verify(productRepository).save(product);
-        verify(productCacheService).evictProductCache(productId);
+        verify(productRepository, never()).decreaseStock(anyLong(), anyInt());
     }
 
     @Test
@@ -319,76 +300,6 @@ class ProductServiceTest {
     }
 
     @Test
-    @DisplayName("상품 생성 성공 - 유효한 데이터로 상품을 생성한다")
-    void 상품생성_성공() {
-        // Given
-        String name = "새로운 상품";
-        BigDecimal price = new BigDecimal("50000");
-        Integer stockQuantity = 100;
-
-        Product savedProduct = createTestProduct(1L, name, price.toString(), stockQuantity);
-        when(productRepository.save(any(Product.class))).thenReturn(savedProduct);
-
-        // When
-        ProductResponse response = productService.createProduct(name, price, stockQuantity);
-
-        // Then
-        assertThat(response).isNotNull();
-        assertThat(response.id()).isEqualTo(1L);
-        assertThat(response.name()).isEqualTo(name);
-        assertThat(response.price()).isEqualByComparingTo(price);
-        assertThat(response.stockQuantity()).isEqualTo(stockQuantity);
-
-        // save가 호출되었는지 검증
-        verify(productRepository).save(any(Product.class));
-    }
-
-    @Test
-    @DisplayName("상품 수정 성공 - 기존 상품의 정보를 수정한다")
-    void 상품수정_성공() {
-        // Given
-        Long productId = 1L;
-        Product existingProduct = createTestProduct(productId, "기존 상품", "100000", 10);
-
-        String newName = "수정된 상품";
-        BigDecimal newPrice = new BigDecimal("150000");
-
-        when(productRepository.findById(productId)).thenReturn(Optional.of(existingProduct));
-        when(productRepository.save(any(Product.class))).thenReturn(existingProduct);
-
-        // When
-        ProductResponse response = productService.updateProduct(productId, newName, newPrice);
-
-        // Then
-        assertThat(response.name()).isEqualTo(newName);
-        assertThat(response.price()).isEqualByComparingTo(newPrice);
-
-        // 도메인 객체의 상태도 변경되었는지 확인
-        assertThat(existingProduct.getName()).isEqualTo(newName);
-        assertThat(existingProduct.getPrice()).isEqualByComparingTo(newPrice);
-
-        verify(productRepository).findById(productId);
-        verify(productRepository).save(existingProduct);
-    }
-
-    @Test
-    @DisplayName("상품 삭제 성공 - 기존 상품을 삭제한다")
-    void 상품삭제_성공() {
-        // Given
-        Long productId = 1L;
-        Product existingProduct = createTestProduct(productId, "삭제할 상품", "100000", 10);
-
-        when(productRepository.findById(productId)).thenReturn(Optional.of(existingProduct));
-
-        // When
-        productService.deleteProduct(productId);
-
-        // Then
-        verify(productRepository).findById(productId);
-        verify(productRepository).delete(existingProduct);
-    }
-
-    @Test
     @DisplayName("재고 확인 실패 - 존재하지 않는 상품ID로 확인 시 예외가 발생한다")
     void 재고확인_실패_상품없음() {
         // Given
@@ -400,74 +311,6 @@ class ProductServiceTest {
                 .isInstanceOf(ProductNotFoundException.class);
 
         verify(productRepository).findById(nonExistentProductId);
-    }
-
-    @Test
-    @DisplayName("인기 상품 조회 성공 - 판매량 기준으로 정렬된다")
-    void 인기상품조회_성공() {
-        // Given
-        LocalDateTime cutoffTime = LocalDateTime.now().minusDays(30);
-        List<OrderItem> mockOrderItems = createMockOrderItemsForStats();
-
-        // ✅ Mock 설정: 필터링된 결과만 반환
-        List<OrderItem> recentItems = mockOrderItems.stream()
-                .filter(item -> item.getCreatedAt().isAfter(cutoffTime))
-                .collect(Collectors.toList());
-
-        when(orderItemRepository.findAll()).thenReturn(recentItems);
-
-        // When
-        List<PopularProductResponse> results = productService.getPopularProducts(3, 30);
-
-        // Then
-        assertThat(results).hasSize(3);
-
-        // 순위 확인
-        assertThat(results.get(0).rank()).isEqualTo(1);
-        assertThat(results.get(1).rank()).isEqualTo(2);
-        assertThat(results.get(2).rank()).isEqualTo(3);
-
-        // 판매량 내림차순 확인
-        assertThat(results.get(0).totalSalesQuantity())
-                .isGreaterThanOrEqualTo(results.get(1).totalSalesQuantity());
-        assertThat(results.get(1).totalSalesQuantity())
-                .isGreaterThanOrEqualTo(results.get(2).totalSalesQuantity());
-
-        verify(orderItemRepository).findAll();
-    }
-
-    @Test
-    @DisplayName("인기 상품 조회 - 주문 데이터가 없을 때 빈 리스트를 반환한다")
-    void 인기상품조회_주문데이터없음() {
-        // Given
-        when(orderItemRepository.findAll()).thenReturn(List.of());
-
-        // When
-        List<PopularProductResponse> results = productService.getPopularProducts(5, 30);
-
-        // Then
-        assertThat(results).isEmpty();
-        verify(orderItemRepository).findAll();
-    }
-
-    @Test
-    @DisplayName("인기 상품 조회 - 지정된 개수만큼만 반환한다")
-    void 인기상품조회_개수제한() {
-        // Given
-        LocalDateTime cutoffTime = LocalDateTime.now().minusDays(30);
-        List<OrderItem> mockOrderItems = createMockOrderItemsForStats(); // 5개 상품
-
-        List<OrderItem> recentItems = mockOrderItems.stream()
-                .filter(item -> item.getCreatedAt().isAfter(cutoffTime))
-                .collect(Collectors.toList());
-
-        when(orderItemRepository.findAll()).thenReturn(recentItems);
-
-        // When: 3개만 요청
-        List<PopularProductResponse> results = productService.getPopularProducts(3, 30);
-
-        // Then: 3개만 반환
-        assertThat(results).hasSize(3);
     }
 
     /**
@@ -486,35 +329,4 @@ class ProductServiceTest {
         return product;
     }
 
-    // ✅ 테스트용 OrderItem 생성 헬퍼 메서드 - 시간 필터링 고려
-    private List<OrderItem> createMockOrderItemsForStats() {
-        LocalDateTime now = LocalDateTime.now();
-
-        return List.of(
-                // 상품 1: 총 판매량 10개
-                createMockOrderItem(1L, "노트북", new BigDecimal("1000000"), 5, now.minusDays(1)),
-                createMockOrderItem(1L, "노트북", new BigDecimal("1000000"), 5, now.minusDays(2)),
-
-                // 상품 2: 총 판매량 15개 (1위)
-                createMockOrderItem(2L, "마우스", new BigDecimal("50000"), 10, now.minusDays(1)),
-                createMockOrderItem(2L, "마우스", new BigDecimal("50000"), 5, now.minusDays(3)),
-
-                // 상품 3: 총 판매량 8개
-                createMockOrderItem(3L, "키보드", new BigDecimal("150000"), 8, now.minusDays(1)),
-
-                // 상품 4: 총 판매량 12개 (2위)
-                createMockOrderItem(4L, "모니터", new BigDecimal("300000"), 12, now.minusDays(2)),
-
-                // 상품 5: 총 판매량 6개
-                createMockOrderItem(5L, "스피커", new BigDecimal("200000"), 6, now.minusDays(1)));
-    }
-
-    private OrderItem createMockOrderItem(Long productId, String productName,
-            BigDecimal price, Integer quantity,
-            LocalDateTime createdAt) {
-        OrderItem item = new OrderItem(productId, productName, price, quantity); // (테스트용 생성자 추가됨)
-        item.setIdForTest(System.nanoTime()); // 유니크한 ID
-        item.setCreatedAtForTest(createdAt);
-        return item;
-    }
 }

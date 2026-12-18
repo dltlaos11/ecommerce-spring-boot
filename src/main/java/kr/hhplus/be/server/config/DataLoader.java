@@ -81,25 +81,27 @@ public class DataLoader implements ApplicationRunner {
     private void initializeCoupons() {
         log.info("🎫 쿠폰 초기 데이터 생성 중...");
 
-        // 1. 신규 가입 쿠폰 (정액 할인)
+        // 1. 선착순 정액 쿠폰 (비동기 발급: Redis 선착순 → Kafka → DB)
         couponRepository.save(new Coupon(
-                "신규 가입 쿠폰",
+                "선착순 5,000원 할인 (비동기)",
                 Coupon.DiscountType.FIXED,
                 new BigDecimal("5000"),
                 100,
                 new BigDecimal("5000"),
                 new BigDecimal("30000"),
-                LocalDateTime.now().plusDays(30)));
+                LocalDateTime.now().plusDays(30),
+                Coupon.IssueType.ASYNC));
 
-        // 2. VIP 10% 할인 쿠폰 (정률 할인)
+        // 2. 선착순 정률 쿠폰 (비동기 발급)
         couponRepository.save(new Coupon(
-                "VIP 10% 할인 쿠폰",
+                "선착순 VIP 10% 할인 (비동기)",
                 Coupon.DiscountType.PERCENTAGE,
                 new BigDecimal("10"),
                 50,
                 new BigDecimal("50000"),
                 new BigDecimal("100000"),
-                LocalDateTime.now().plusDays(7)));
+                LocalDateTime.now().plusDays(7),
+                Coupon.IssueType.ASYNC));
 
         // 3. 선착순 20% 할인 (제한된 수량)
         couponRepository.save(new Coupon(

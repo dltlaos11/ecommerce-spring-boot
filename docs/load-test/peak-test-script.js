@@ -37,7 +37,7 @@ export function setup() {
   console.log("🎯 시나리오: 1분간 1000명이 동시에 쿠폰 발급 요청");
   
   // 쿠폰 재고 초기화 (테스트 시작 전)
-  const initResponse = http.post(`${BASE_URL}/api/coupons/async/1/initialize-stock`);
+  const initResponse = http.post(`${BASE_URL}/api/v1/coupons/async/1/initialize-stock`);
   console.log(`🔄 쿠폰 재고 초기화: Status=${initResponse.status}`);
   
   return {
@@ -150,7 +150,7 @@ function rushCouponIssue(userId, couponId) {
   };
 
   const response = http.post(
-    `${BASE_URL}/api/coupons/async/issue`, 
+    `${BASE_URL}/api/v1/coupons/async/issue`, 
     JSON.stringify(couponData),
     {
       headers: { "Content-Type": "application/json" },
@@ -186,7 +186,7 @@ function rushCouponIssue(userId, couponId) {
 }
 
 function checkCouponStatusUrgent(requestId) {
-  const response = http.get(`${BASE_URL}/api/coupons/async/status/${requestId}`, {
+  const response = http.get(`${BASE_URL}/api/v1/coupons/async/status/${requestId}`, {
     tags: { name: "coupon_status_urgent" },
     timeout: "2s", // 매우 짧은 타임아웃
   });
@@ -312,7 +312,7 @@ export function teardown(data) {
   console.log("🎯 선착순 이벤트 시뮬레이션 결과:");
   
   // 최종 쿠폰 재고 확인
-  const stockResponse = http.get(`${BASE_URL}/api/coupons/async/${data.mainCouponId}/stock`);
+  const stockResponse = http.get(`${BASE_URL}/api/v1/coupons/async/${data.mainCouponId}/stock`);
   let remainingStock = "확인 불가";
   
   if (stockResponse.status === 200) {

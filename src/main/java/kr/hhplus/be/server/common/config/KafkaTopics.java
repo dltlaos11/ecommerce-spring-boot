@@ -47,17 +47,11 @@ public final class KafkaTopics {
     public static final String GENERAL_EVENTS = "general-events";
 
     /**
-     * Consumer Group 이름들
+     * 재시도를 모두 실패한 메시지를 보관하는 토픽 접미사 (예: coupon-issue.DLT)
      */
-    public static final class ConsumerGroups {
+    public static final String DLT_SUFFIX = ".DLT";
+    public static final String COUPON_ISSUE_DLT = COUPON_ISSUE + DLT_SUFFIX;
+    public static final String ORDER_COMPLETED_DLT = ORDER_COMPLETED + DLT_SUFFIX;
 
-        private ConsumerGroups() {
-            // 인스턴스 생성 방지
-        }
-
-        public static final String DATA_PLATFORM_CONSUMER_GROUP = "data-platform-consumer-group";
-        public static final String COUPON_ISSUE_CONSUMER_GROUP = "coupon-issue-consumer-group";
-        public static final String ORDER_ANALYTICS_GROUP = "order-analytics-group";
-        public static final String NOTIFICATION_GROUP = "notification-group";
-    }
+    // 컨슈머 그룹 이름은 application-*.yml의 kafka.consumer-groups.*에서 읽는다 (과거 이 클래스의 상수는 쓰이지 않아 제거)
 }

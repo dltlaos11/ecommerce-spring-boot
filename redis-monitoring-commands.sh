@@ -25,8 +25,6 @@ echo -e "\n=== 애플리케이션 모니터링 API ==="
 echo "활성 락 조회: curl http://localhost:8080/api/monitoring/redis/locks"
 echo "캐시 상태 조회: curl http://localhost:8080/api/monitoring/redis/cache"
 echo "Redis 통계: curl http://localhost:8080/api/monitoring/redis/stats"
-echo "테스트 데이터 생성: curl http://localhost:8080/api/monitoring/redis/test-data"
-echo "테스트 데이터 정리: curl http://localhost:8080/api/monitoring/redis/cleanup"
 
 echo -e "\n=== 실시간 모니터링 (매 3초) ==="
 echo "watch -n 3 'curl -s http://localhost:8080/api/monitoring/redis/stats | jq .'"

@@ -240,7 +240,7 @@ function issueCouponAggressive(userId, couponId) {
   };
 
   const response = http.post(
-    `${BASE_URL}/api/coupons/async/issue`, 
+    `${BASE_URL}/api/v1/coupons/async/issue`, 
     JSON.stringify(couponData),
     {
       headers: { "Content-Type": "application/json" },
@@ -271,7 +271,7 @@ function issueCouponAggressive(userId, couponId) {
 }
 
 function checkCouponStatusAggressive(requestId) {
-  const response = http.get(`${BASE_URL}/api/coupons/async/status/${requestId}`, {
+  const response = http.get(`${BASE_URL}/api/v1/coupons/async/status/${requestId}`, {
     tags: { name: "coupon_status" },
     timeout: "3s",
   });
@@ -289,7 +289,7 @@ function checkCouponStatusAggressive(requestId) {
 }
 
 function checkCouponStock(couponId) {
-  const response = http.get(`${BASE_URL}/api/coupons/async/${couponId}/stock`, {
+  const response = http.get(`${BASE_URL}/api/v1/coupons/async/${couponId}/stock`, {
     tags: { name: "coupon_stock" },
     timeout: "2s",
   });

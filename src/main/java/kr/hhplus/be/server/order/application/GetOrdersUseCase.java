@@ -1,5 +1,7 @@
 package kr.hhplus.be.server.order.application;
 
+import org.springframework.transaction.annotation.Transactional;
+
 import java.util.List;
 
 import kr.hhplus.be.server.common.annotation.UseCase;
@@ -17,6 +19,7 @@ import lombok.RequiredArgsConstructor;
  * - UseCase가 실제 비즈니스 로직 수행
  */
 @UseCase
+@Transactional(readOnly = true) // 조회 전용: dirty checking 생략 + 읽기 최적화
 @RequiredArgsConstructor
 public class GetOrdersUseCase {
 

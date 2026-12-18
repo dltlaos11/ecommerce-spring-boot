@@ -26,5 +26,8 @@ public record AvailableCouponResponse(
 
         @Schema(description = "총 수량", example = "100") Integer totalQuantity,
 
-        @Schema(description = "만료일", example = "2025-07-31T23:59:59") @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss") LocalDateTime expiredAt){
+        @Schema(description = "만료일", example = "2025-07-31T23:59:59") @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss") LocalDateTime expiredAt,
+
+        @Schema(description = "발급 방식: SYNC면 POST /api/v1/coupons/{id}/issue, ASYNC면 POST /api/v1/coupons/async/issue", example = "SYNC", allowableValues = {
+                "SYNC", "ASYNC" }) String issueType){
 }

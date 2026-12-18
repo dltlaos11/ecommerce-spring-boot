@@ -1,10 +1,10 @@
 package kr.hhplus.be.server.product.application;
 
+
 import java.math.BigDecimal;
 import java.util.List;
 
 import kr.hhplus.be.server.common.annotation.UseCase;
-import kr.hhplus.be.server.product.dto.PopularProductResponse;
 import kr.hhplus.be.server.product.dto.ProductResponse;
 import kr.hhplus.be.server.product.service.ProductService;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +18,8 @@ import lombok.RequiredArgsConstructor;
  * - "사용자가 인기 상품을 조회한다"
  * - "사용자가 재고를 확인한다"
  */
+// 트랜잭션을 두지 않는다. 상품 조회는 대부분 Redis 캐시에서 끝나는데, 트랜잭션을 열면 시작하는 순간
+// DB 커넥션을 잡아 캐시만 읽고 끝나는 요청도 커넥션을 쥐었다. DB가 필요하면 저장소 호출이 그때만 짧게 쓴다.
 @UseCase
 @RequiredArgsConstructor
 public class GetProductsUseCase {
@@ -57,13 +59,6 @@ public class GetProductsUseCase {
      */
     public List<ProductResponse> executeGetAvailable() {
         return productService.getAvailableProducts();
-    }
-
-    /**
-     * 인기 상품 조회
-     */
-    public List<PopularProductResponse> executeGetPopular(int limit, int days) {
-        return productService.getPopularProducts(limit, days);
     }
 
     /**

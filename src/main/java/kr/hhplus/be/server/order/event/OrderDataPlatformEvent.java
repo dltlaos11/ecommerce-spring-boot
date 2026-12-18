@@ -43,14 +43,17 @@ public record OrderDataPlatformEvent(
         }
     }
     
-    public static OrderDataPlatformEvent from(Order order) {
+    /**
+     * 과거에는 주문 항목 자리에 빈 목록(List.of())을 넣어, 데이터 플랫폼이 받는 모든 주문의 항목이 0개였다.
+     */
+    public static OrderDataPlatformEvent from(Order order, List<OrderItem> orderItems) {
         return new OrderDataPlatformEvent(
             UUID.randomUUID().toString(),
             order.getId(),
             order.getUserId(),
             order.getTotalAmount().longValue(),
             order.getStatus().name(),
-            List.of(), // OrderItem은 별도 조회 필요
+            orderItems.stream().map(OrderItemData::from).toList(),
             LocalDateTime.now()
         );
     }

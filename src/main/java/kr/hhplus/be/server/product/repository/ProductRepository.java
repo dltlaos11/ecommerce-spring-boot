@@ -14,8 +14,11 @@ import kr.hhplus.be.server.product.domain.Product;
  * - 테스트 시 Mock 객체로 쉽게 대체 가능
  * 
  * 🎯 책임:
- * - 상품 CRUD 기본 연산
- * - 동시성 제어를 위한 락 기능 (STEP06에서 활용)
+ * - 상품 조회·저장, 재고의 원자적 차감(decreaseStock)
+ *
+ * 삭제 메서드는 두지 않는다. FK 없이 ID로 참조하므로, 상품을 물리 삭제하면 그 상품을 가리키던 주문 항목이
+ * 고아가 되는데 DB가 막아 주지 않는다. 판매 중지가 필요해지면 상태 값으로 표시한다.
+ * (주문 항목은 상품명·가격을 스냅샷으로 들고 있어 주문 내역 자체는 상품 없이도 보인다)
  */
 public interface ProductRepository {
 
@@ -51,20 +54,11 @@ public interface ProductRepository {
     Product save(Product product);
 
     /**
-     * 상품 삭제
-     * 
-     * @param product 삭제할 상품
+     * 재고를 원자적으로 차감한다. 재고가 충분할 때만 줄인다.
+     *
+     * @return 차감했으면 true, 재고 부족이거나 없는 상품이면 false
      */
-    void delete(Product product);
-
-    /**
-     * ID로 상품 삭제
-     * 
-     * @param id 삭제할 상품 ID
-     */
-    void deleteById(Long id);
-
-    // 비관적 락 메서드 제거 - 분산락으로 대체
+    boolean decreaseStock(Long productId, int quantity);
 
     /**
      * 상품명으로 검색

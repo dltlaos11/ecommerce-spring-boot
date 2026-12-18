@@ -1,6 +1,5 @@
 package kr.hhplus.be.server.balance.repository;
 
-import java.util.List;
 import java.util.Optional;
 
 import kr.hhplus.be.server.balance.domain.UserBalance;
@@ -41,43 +40,19 @@ public interface UserBalanceRepository {
     UserBalance save(UserBalance userBalance);
 
     /**
-     * ID로 잔액 조회
-     * 
-     * @param id 잔액 ID
-     * @return 잔액 정보
+     * 잔액을 원자적으로 차감한다. 잔액이 충분할 때만 줄인다.
+     *
+     * @return 차감 후 잔액. 잔액이 부족하거나 잔액 정보가 없으면 empty
      */
-    Optional<UserBalance> findById(Long id);
+    Optional<UserBalance> decreaseBalance(Long userId, java.math.BigDecimal amount);
 
     /**
-     * 모든 잔액 조회 (관리자용)
-     * 
-     * @return 전체 잔액 목록
+     * 잔액을 원자적으로 증가시킨다. 증가 후 잔액이 한도 이하일 때만 늘린다.
+     *
+     * @return 증가 후 잔액. 한도를 넘거나 잔액 정보가 없으면 empty
      */
-    List<UserBalance> findAll();
+    Optional<UserBalance> increaseBalance(Long userId, java.math.BigDecimal amount, java.math.BigDecimal maxBalance);
 
-    /**
-     * 사용자 잔액 삭제
-     * 
-     * @param userBalance 삭제할 잔액 정보
-     */
-    void delete(UserBalance userBalance);
-
-    /**
-     * 잔액 충전을 위한 트랜잭션 포함 저장
-     * UserBalance 저장과 BalanceHistory 저장을 하나의 트랜잭션으로 처리
-     * 
-     * @param userBalance 저장할 잔액 정보
-     * @param balanceHistory 저장할 잔액 이력
-     * @return 저장된 잔액 정보
-     */
-    UserBalance saveWithHistory(UserBalance userBalance, kr.hhplus.be.server.balance.domain.BalanceHistory balanceHistory);
-
-    /**
-     * 잔액 차감을 트랜잭션과 함께 처리 (분산락 환경에서)
-     * 
-     * @param userId 사용자 ID
-     * @param amount 차감 금액
-     * @param orderId 주문 ID
-     */
-    void deductBalanceWithTransaction(Long userId, java.math.BigDecimal amount, String orderId);
+    // 여러 쓰기를 묶는 트랜잭션 경계는 진입점(UseCase·컨슈머)이 TransactionTemplate으로 관리한다 (ArchitectureTest가 강제).
+    // 저장소는 단일 작업만 책임진다. 삭제 메서드는 두지 않는다: 이력·주문이 user_id로 참조한다 (FK 없이 ID 참조)
 }

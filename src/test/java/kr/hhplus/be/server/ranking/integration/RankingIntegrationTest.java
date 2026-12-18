@@ -1,5 +1,7 @@
 package kr.hhplus.be.server.ranking.integration;
 
+
+import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.order.event.OrderCompletedEvent;
 import kr.hhplus.be.server.product.domain.Product;
 import kr.hhplus.be.server.product.repository.ProductRepository;
@@ -9,13 +11,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -27,11 +27,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 
  * Redis TestContainer와 함께 실제 Redis 동작을 검증
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("test")
-@Testcontainers
+@IntegrationTest
 @Transactional
 class RankingIntegrationTest {
+
+    // 앱과 같은 시간대(KST)로 날짜 키를 만든다. LocalDate.now()(테스트 JVM은 UTC)를 쓰면 KST 0~9시에 날짜가 달라 실패한다
+    @Autowired
+    private Clock clock;
 
     @Autowired
     private ProductRankingService rankingService;
@@ -185,7 +187,7 @@ class RankingIntegrationTest {
         assertThat(beforeClear).hasSize(1);
 
         // When: 랭킹 데이터 초기화
-        rankingService.clearRankingData(LocalDate.now());
+        rankingService.clearRankingData(LocalDate.now(clock));
 
         // Then: 데이터가 삭제되었는지 확인
         List<ProductRankingResponse> afterClear = rankingService.getDailyTopProducts(10);
@@ -202,7 +204,7 @@ class RankingIntegrationTest {
         rankingService.handleOrderCompleted(event);
 
         // Then: TTL 확인
-        String dailyKey = "ranking:product:daily:" + LocalDate.now();
+        String dailyKey = "ranking:{product}:daily:" + LocalDate.now(clock);
         Long ttl = redisTemplate.getExpire(dailyKey);
         
         // TTL이 설정되어 있고, 5일 이내인지 확인

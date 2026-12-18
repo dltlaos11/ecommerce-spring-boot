@@ -70,27 +70,12 @@ public class Product {
         this.stockQuantity -= quantity;
     }
 
-    public void restoreStock(int quantity) {
-        if (quantity <= 0) {
-            throw new IllegalArgumentException("복구할 수량은 0보다 커야 합니다.");
-        }
-
-        this.stockQuantity += quantity;
-    }
-
     public boolean hasEnoughStock(int quantity) {
         return this.stockQuantity >= quantity;
     }
 
     public boolean isAvailable() {
         return this.stockQuantity > 0;
-    }
-
-    public void updateProductInfo(String name, BigDecimal price) {
-        validateProductData(name, price, this.stockQuantity);
-
-        this.name = name;
-        this.price = price;
     }
 
     public void setStockQuantity(Integer stockQuantity) {

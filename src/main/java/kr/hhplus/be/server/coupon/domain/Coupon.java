@@ -1,6 +1,7 @@
 package kr.hhplus.be.server.coupon.domain;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 
 import org.springframework.data.annotation.CreatedDate;
@@ -8,6 +9,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import jakarta.persistence.*;
+import kr.hhplus.be.server.common.exception.BusinessException;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.exception.CouponExhaustedException;
 import kr.hhplus.be.server.coupon.exception.CouponExpiredException;
@@ -58,6 +60,15 @@ public class Coupon {
     @Column(name = "expired_at")
     private LocalDateTime expiredAt;
 
+    /**
+     * 발급 방식. 쿠폰 하나는 한 경로로만 발급한다.
+     * 과거에는 같은 쿠폰을 동기·비동기 양쪽에서 발급할 수 있었다. 동기 경로는 Redis의 "발급받은 사람" 목록을 모르므로,
+     * 동기로 받은 사용자가 비동기로 다시 요청하면 Redis 재고만 줄고 돌아오지 않았다(실측: 실제 남은 199, Redis 198).
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "issue_type", nullable = false, length = 20)
+    private IssueType issueType = IssueType.SYNC;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -65,6 +76,15 @@ public class Coupon {
     @LastModifiedDate
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    /**
+     * 발급 방식
+     * - SYNC: 요청 즉시 DB에 발급하고 결과를 응답 (요청이 몰리지 않는 쿠폰)
+     * - ASYNC: Redis에서 선착순을 판정하고 Kafka 컨슈머가 DB에 저장 (순간 폭주가 예상되는 선착순 쿠폰)
+     */
+    public enum IssueType {
+        SYNC, ASYNC
+    }
 
     /**
      * 할인 타입 enum
@@ -92,6 +112,14 @@ public class Coupon {
     public Coupon(String name, DiscountType discountType, BigDecimal discountValue,
             Integer totalQuantity, BigDecimal maxDiscountAmount,
             BigDecimal minimumOrderAmount, LocalDateTime expiredAt) {
+        this(name, discountType, discountValue, totalQuantity, maxDiscountAmount, minimumOrderAmount, expiredAt,
+                IssueType.SYNC);
+    }
+
+    public Coupon(String name, DiscountType discountType, BigDecimal discountValue,
+            Integer totalQuantity, BigDecimal maxDiscountAmount,
+            BigDecimal minimumOrderAmount, LocalDateTime expiredAt, IssueType issueType) {
+        this.issueType = issueType;
         this.name = name;
         this.discountType = discountType;
         this.discountValue = discountValue;
@@ -105,19 +133,6 @@ public class Coupon {
     // 비즈니스 로직 (기존 Domain 로직 그대로)
 
     /**
-     * 쿠폰 발급 가능 여부 확인
-     */
-    public void validateIssuable() {
-        if (isExpired()) {
-            throw new CouponExpiredException(ErrorCode.COUPON_EXPIRED);
-        }
-
-        if (isExhausted()) {
-            throw new CouponExhaustedException(ErrorCode.COUPON_EXHAUSTED);
-        }
-    }
-
-    /**
      * 쿠폰 사용 가능 여부 확인
      */
     public void validateUsable(BigDecimal orderAmount) {
@@ -126,8 +141,18 @@ public class Coupon {
         }
 
         if (orderAmount.compareTo(minimumOrderAmount) < 0) {
-            throw new IllegalArgumentException(
+            throw new BusinessException(ErrorCode.MINIMUM_ORDER_AMOUNT_NOT_MET,
                     String.format("최소 주문 금액 %s원 이상이어야 합니다.", minimumOrderAmount));
+        }
+    }
+
+    /**
+     * 요청한 발급 경로가 이 쿠폰의 발급 방식과 같은지 확인한다
+     */
+    public void validateIssueType(IssueType requested) {
+        if (this.issueType != requested) {
+            throw new BusinessException(ErrorCode.COUPON_ISSUE_TYPE_MISMATCH, String.format(
+                    "쿠폰 %d은(는) %s 발급 전용입니다.", id, issueType == IssueType.ASYNC ? "비동기(선착순)" : "동기"));
         }
     }
 
@@ -144,7 +169,8 @@ public class Coupon {
             discountAmount = discountValue;
         } else {
             // 정률 할인 (퍼센트)
-            discountAmount = orderAmount.multiply(discountValue).divide(PERCENTAGE_DIVISOR);
+            // 금액은 소수 둘째 자리로 맞추고 버린다 (과거에는 scale이 4가 되어 22500.0000처럼 응답했다)
+            discountAmount = orderAmount.multiply(discountValue).divide(PERCENTAGE_DIVISOR, 2, RoundingMode.DOWN);
         }
 
         // 최대 할인 금액 제한
@@ -158,21 +184,6 @@ public class Coupon {
         }
 
         return discountAmount;
-    }
-
-    /**
-     * 쿠폰 발급 처리 (발급 수량 증가)
-     */
-    public void issue() {
-        validateIssuable();
-        this.issuedQuantity++;
-    }
-
-    /**
-     * 검증 없이 수량만 증가 (분산락에서 이미 검증 완료한 경우)
-     */
-    public void issueWithoutValidation() {
-        this.issuedQuantity++;
     }
 
     /**
