@@ -15,6 +15,11 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
+import kr.hhplus.be.server.support.TestDataHelper;
+import kr.hhplus.be.server.product.domain.Product;
+import kr.hhplus.be.server.order.dto.OrderResponse;
+import kr.hhplus.be.server.order.dto.OrderItemRequest;
+import kr.hhplus.be.server.order.dto.CreateOrderRequest;
 import kr.hhplus.be.server.common.response.CommonResponse;
 import kr.hhplus.be.server.common.test.IntegrationTestBase;
 import kr.hhplus.be.server.coupon.domain.Coupon;
@@ -49,12 +54,17 @@ class CouponControllerIntegrationTest extends IntegrationTestBase {
             new ParameterizedTypeReference<>() {};
     private static final ParameterizedTypeReference<CommonResponse<CouponValidationResponse>> VALIDATION =
             new ParameterizedTypeReference<>() {};
+    private static final ParameterizedTypeReference<CommonResponse<OrderResponse>> ORDER =
+            new ParameterizedTypeReference<>() {};
 
     @Autowired
     private CouponRepository couponRepository;
 
     @Autowired
     private UserCouponRepository userCouponRepository;
+
+    @Autowired
+    private TestDataHelper testDataHelper;
 
     @Test
     @DisplayName("사용자가 현재 발급 가능한 쿠폰 목록을 조회할 수 있다")
@@ -184,6 +194,38 @@ class CouponControllerIntegrationTest extends IntegrationTestBase {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody().getError().getCode()).isEqualTo("VALIDATION_ERROR");
         assertThat(couponRepository.findById(coupon.getId()).orElseThrow().getIssuedQuantity()).isZero();
+    }
+
+    @Test
+    @DisplayName("비동기(선착순) 전용 쿠폰을 동기 API로 발급하면 400으로 거절하고 발급 수는 그대로다")
+    void 비동기_전용_쿠폰은_동기_API로_발급할_수_없다() {
+        Coupon asyncCoupon = couponRepository.save(new Coupon(generateUniqueProductName("비동기쿠폰"),
+                Coupon.DiscountType.FIXED, new BigDecimal("5000"), 100, new BigDecimal("5000"), BigDecimal.ZERO,
+                LocalDateTime.now().plusDays(30), Coupon.IssueType.ASYNC));
+
+        ResponseEntity<CommonResponse<IssuedCouponResponse>> response = issue(asyncCoupon.getId(), generateUniqueUserId());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody().getError().getCode()).isEqualTo("COUPON_ISSUE_TYPE_MISMATCH");
+        assertThat(couponRepository.findById(asyncCoupon.getId()).orElseThrow().getIssuedQuantity()).isZero();
+    }
+
+    @Test
+    @DisplayName("이미 사용한 쿠폰으로 다시 주문하면 409 COUPON_ALREADY_USED (과거에는 400 INVALID_PARAMETER)")
+    void 사용한_쿠폰으로_주문하면_409() {
+        Coupon coupon = saveFixedCoupon("재사용쿠폰", 100, LocalDateTime.now().plusDays(30));
+        Long userId = generateUniqueUserId();
+        testDataHelper.createUserBalanceWithAmount(userId, new BigDecimal("100000"));
+        Product product = testDataHelper.createTestProduct(generateUniqueProductName("쿠폰주문상품"), new BigDecimal("20000"), 10);
+        assertThat(issue(coupon.getId(), userId).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+        CreateOrderRequest order = new CreateOrderRequest(userId, List.of(new OrderItemRequest(product.getId(), 1)), coupon.getId());
+        assertThat(exchange(HttpMethod.POST, "/api/v1/orders", order, ORDER).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+        ResponseEntity<CommonResponse<OrderResponse>> second = exchange(HttpMethod.POST, "/api/v1/orders", order, ORDER);
+
+        assertThat(second.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(second.getBody().getError().getCode()).isEqualTo("COUPON_ALREADY_USED");
     }
 
     private Coupon saveFixedCoupon(String name, int totalQuantity, LocalDateTime expiredAt) {

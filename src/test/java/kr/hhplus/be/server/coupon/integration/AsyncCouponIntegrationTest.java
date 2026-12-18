@@ -1,6 +1,8 @@
 package kr.hhplus.be.server.coupon.integration;
 
 
+import kr.hhplus.be.server.common.exception.ErrorCode;
+import kr.hhplus.be.server.common.exception.BusinessException;
 import kr.hhplus.be.server.common.test.UniqueIds;
 import kr.hhplus.be.server.common.test.IntegrationTest;
 import kr.hhplus.be.server.coupon.domain.Coupon;
@@ -24,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 비동기 쿠폰 시스템 통합 테스트
@@ -64,7 +67,8 @@ class AsyncCouponIntegrationTest {
             10, // 총 10개 한정
             new BigDecimal("1000"),
             new BigDecimal("10000"),
-            LocalDateTime.now().plusDays(30)
+            LocalDateTime.now().plusDays(30),
+            Coupon.IssueType.ASYNC // 비동기 경로는 비동기 전용 쿠폰만 받는다
         );
         testCoupon = couponRepository.save(testCoupon);
 
@@ -194,5 +198,24 @@ class AsyncCouponIntegrationTest {
         AsyncCouponIssueResponse finalStatus = redisCouponService.getRequestStatus(requestId);
         assertThat(finalStatus.status()).isEqualTo("COMPLETED");
         assertThat(finalStatus.completedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("동기 발급 쿠폰을 비동기로 요청하면 거절하고, Redis에 재고를 만들지 않는다")
+    void 동기_쿠폰을_비동기로_요청하면_거절한다() {
+        // 과거: 요청 시 재고 키가 없으면 DB에서 자동 적재해, 동기 쿠폰도 비동기로 발급됐다.
+        // 동기로 이미 받은 사용자라면 Redis 게이트를 통과해 재고만 줄고 돌아오지 않았다 (실제 남은 199, Redis 198).
+        Coupon syncCoupon = couponRepository.save(new Coupon("동기 쿠폰", Coupon.DiscountType.FIXED,
+                new BigDecimal("1000"), 10, null, BigDecimal.ZERO, LocalDateTime.now().plusDays(30)));
+        Long userId = UniqueIds.nextUserId();
+
+        assertThatThrownBy(() -> redisCouponService.requestCouponIssueAsync(
+                new AsyncCouponIssueRequest(userId, syncCoupon.getId())))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.COUPON_ISSUE_TYPE_MISMATCH);
+
+        assertThat(redisTemplate.hasKey("coupon:stock:" + syncCoupon.getId())).isFalse();
+        assertThat(redisTemplate.opsForSet().isMember("coupon:issued:" + syncCoupon.getId(), userId.toString())).isFalse();
     }
 }

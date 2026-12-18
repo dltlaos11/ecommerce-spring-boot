@@ -153,14 +153,8 @@ public class CreateOrderUseCase {
      * 3단계: 쿠폰 할인 적용
      */
     private BigDecimal applyCouponDiscount(Long userId, Long couponId, BigDecimal totalAmount) {
-        // 쿠폰 검증 및 할인 금액 계산
-        var validation = couponService.validateAndCalculateDiscount(userId, couponId, totalAmount);
-
-        if (!validation.usable()) {
-            throw new IllegalArgumentException("쿠폰을 사용할 수 없습니다: " + validation.reason());
-        }
-
-        return validation.discountAmount();
+        // 쓸 수 없는 쿠폰이면 이유별 예외(사용함 409, 만료·미보유·최소 주문 금액 400)가 그대로 응답된다
+        return couponService.calculateDiscountForOrder(userId, couponId, totalAmount);
     }
 
     /**

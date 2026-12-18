@@ -47,7 +47,7 @@ public class CouponIssueController {
 
             사전 조건: `POST /api/v1/coupons/async/{couponId}/initialize-stock`으로 Redis에 재고가 적재되어 있어야 합니다.
             """)
-    @ApiErrorCodes({ ErrorCode.COUPON_ALREADY_ISSUED, ErrorCode.COUPON_EXHAUSTED, ErrorCode.EVENT_PUBLISH_FAILED, ErrorCode.SERVICE_UNAVAILABLE })
+    @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND, ErrorCode.COUPON_ISSUE_TYPE_MISMATCH, ErrorCode.COUPON_ALREADY_ISSUED, ErrorCode.COUPON_EXHAUSTED, ErrorCode.EVENT_PUBLISH_FAILED, ErrorCode.SERVICE_UNAVAILABLE })
     public CommonResponse<AsyncCouponIssueResponse> issueCouponAsync(
             @Valid @RequestBody AsyncCouponIssueRequest request) {
         
@@ -107,7 +107,7 @@ public class CouponIssueController {
             이미 재고 키가 있으면 **덮어쓰지 않고 그대로 둡니다.** 처리 중인 발급 요청이 있으면
             DB 잔여 수량이 실제보다 많아서, 덮어쓰면 재고가 늘어나 초과 발급이 생기기 때문입니다.
             """)
-    @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND })
+    @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND, ErrorCode.COUPON_ISSUE_TYPE_MISMATCH })
     public CommonResponse<String> initializeCouponStock(
             @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId) {
         

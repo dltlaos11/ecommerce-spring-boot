@@ -76,7 +76,7 @@ public class CouponController {
 
       대용량 선착순 이벤트에는 `POST /api/v1/coupons/async/issue`(Redis+Kafka)를 사용하세요.
       """)
-  @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND, ErrorCode.COUPON_EXPIRED, ErrorCode.COUPON_EXHAUSTED, ErrorCode.COUPON_ALREADY_ISSUED, ErrorCode.LOCK_ACQUISITION_FAILED })
+  @ApiErrorCodes({ ErrorCode.COUPON_NOT_FOUND, ErrorCode.COUPON_ISSUE_TYPE_MISMATCH, ErrorCode.COUPON_EXPIRED, ErrorCode.COUPON_EXHAUSTED, ErrorCode.COUPON_ALREADY_ISSUED, ErrorCode.LOCK_ACQUISITION_FAILED })
   public CommonResponse<IssuedCouponResponse> issueCoupon(
       @Parameter(description = "쿠폰 ID", example = "1", required = true) @PathVariable Long couponId,
       @Valid @RequestBody IssueCouponRequest request) {

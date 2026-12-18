@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
+import kr.hhplus.be.server.common.exception.BusinessException;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon;
 import kr.hhplus.be.server.coupon.domain.UserCoupon;
@@ -85,6 +86,7 @@ public class CouponService {
                         // 분산락 범위에서 최신 쿠폰 상태 조회
                         Coupon coupon = couponRepository.findById(couponId)
                                         .orElseThrow(() -> new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
+                        coupon.validateIssueType(Coupon.IssueType.SYNC); // 비동기(선착순) 전용 쿠폰은 이 경로로 발급하지 않는다
 
                         log.debug("쿠폰 발급 시작: couponId = {}, userId = {}, 현재 발급량 = {}/{}",
                                         couponId, userId, coupon.getIssuedQuantity(), coupon.getTotalQuantity());
@@ -182,29 +184,42 @@ public class CouponService {
         }
 
         /**
-         * 쿠폰 사용 가능 여부 검증 및 할인 금액 계산
+         * 주문에 쓸 쿠폰의 할인 금액을 계산한다. 쓸 수 없으면 이유별 예외를 던진다.
+         *
+         * 과거에는 이유를 문자열로만 돌려주고 주문이 IllegalArgumentException(400)으로 바꿔, 사용한 쿠폰·만료·미보유가
+         * 모두 같은 INVALID_PARAMETER로 응답했다.
+         */
+        public BigDecimal calculateDiscountForOrder(Long userId, Long couponId, BigDecimal orderAmount) {
+                UserCoupon userCoupon = userCouponRepository.findByUserIdAndCouponId(userId, couponId)
+                                .orElseThrow(() -> new BusinessException(ErrorCode.COUPON_NOT_APPLICABLE,
+                                                "보유하지 않은 쿠폰입니다."));
+
+                Coupon coupon = couponRepository.findById(couponId)
+                                .orElseThrow(() -> new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
+
+                if (userCoupon.getStatus() == UserCoupon.CouponStatus.USED) {
+                        throw new kr.hhplus.be.server.coupon.exception.CouponAlreadyUsedException(
+                                        ErrorCode.COUPON_ALREADY_USED);
+                }
+                if (userCoupon.getStatus() == UserCoupon.CouponStatus.EXPIRED) {
+                        throw new kr.hhplus.be.server.coupon.exception.CouponExpiredException(ErrorCode.COUPON_EXPIRED);
+                }
+
+                // 만료 시각·최소 주문 금액은 쿠폰이 검증한다 (COUPON_EXPIRED, MINIMUM_ORDER_AMOUNT_NOT_MET)
+                return coupon.calculateDiscountAmount(orderAmount);
+        }
+
+        /**
+         * 쿠폰 사용 가능 여부 검증 및 할인 금액 계산 (사용 가능 여부만 알려주는 API용)
+         *
+         * 주문과 같은 계산(calculateDiscountForOrder)을 쓰되, 쓸 수 없으면 예외 대신 usable=false와 이유를 돌려준다.
          */
         public CouponValidationResponse validateAndCalculateDiscount(Long userId, Long couponId,
                         BigDecimal orderAmount) {
                 try {
-                        UserCoupon userCoupon = userCouponRepository.findByUserIdAndCouponId(userId, couponId)
-                                        .orElseThrow(() -> new IllegalArgumentException("보유하지 않은 쿠폰입니다."));
-
-                        Coupon coupon = couponRepository.findById(couponId)
-                                        .orElseThrow(() -> new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
-
-                        if (!userCoupon.isUsable()) {
-                                return new CouponValidationResponse(
-                                                couponId, userId, false, BigDecimal.ZERO, orderAmount,
-                                                "사용할 수 없는 쿠폰입니다. (상태: " + userCoupon.getStatus().getDescription()
-                                                                + ")");
-                        }
-
-                        BigDecimal discountAmount = coupon.calculateDiscountAmount(orderAmount);
-                        BigDecimal finalAmount = orderAmount.subtract(discountAmount);
-
+                        BigDecimal discountAmount = calculateDiscountForOrder(userId, couponId, orderAmount);
                         return new CouponValidationResponse(
-                                        couponId, userId, true, discountAmount, finalAmount, null);
+                                        couponId, userId, true, discountAmount, orderAmount.subtract(discountAmount), null);
 
                 } catch (Exception e) {
                         log.warn("쿠폰 검증 실패: userId = {}, couponId = {}, reason = {}",
@@ -262,7 +277,8 @@ public class CouponService {
                                 coupon.getMinimumOrderAmount(),
                                 coupon.getRemainingQuantity(),
                                 coupon.getTotalQuantity(),
-                                coupon.getExpiredAt());
+                                coupon.getExpiredAt(),
+                                coupon.getIssueType().name());
         }
 
         private IssuedCouponResponse convertToIssuedResponse(UserCoupon userCoupon, Coupon coupon) {

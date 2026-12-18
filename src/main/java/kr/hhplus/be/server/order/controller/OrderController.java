@@ -47,7 +47,7 @@ public class OrderController {
 
       **실패**: 재고 부족 `INSUFFICIENT_STOCK` / 잔액 부족 `INSUFFICIENT_BALANCE` / 쿠폰 사용 불가
       """)
-  @ApiErrorCodes({ ErrorCode.PRODUCT_NOT_FOUND, ErrorCode.INSUFFICIENT_STOCK, ErrorCode.INSUFFICIENT_BALANCE, ErrorCode.COUPON_ALREADY_USED, ErrorCode.LOCK_ACQUISITION_FAILED })
+  @ApiErrorCodes({ ErrorCode.PRODUCT_NOT_FOUND, ErrorCode.INSUFFICIENT_STOCK, ErrorCode.INSUFFICIENT_BALANCE, ErrorCode.COUPON_NOT_FOUND, ErrorCode.COUPON_NOT_APPLICABLE, ErrorCode.COUPON_EXPIRED, ErrorCode.MINIMUM_ORDER_AMOUNT_NOT_MET, ErrorCode.COUPON_ALREADY_USED, ErrorCode.LOCK_ACQUISITION_FAILED })
   public CommonResponse<OrderResponse> createOrder(@Valid @RequestBody CreateOrderRequest request) {
     OrderResponse response = createOrderUseCase.execute(new CreateOrderCommand(request));
 

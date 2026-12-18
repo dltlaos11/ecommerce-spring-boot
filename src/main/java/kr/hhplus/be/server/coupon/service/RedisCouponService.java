@@ -201,6 +201,9 @@ public class RedisCouponService {
     public boolean initializeCouponStock(Long couponId) {
         Coupon coupon = couponRepository.findById(couponId)
                 .orElseThrow(() -> new CouponNotFoundException(ErrorCode.COUPON_NOT_FOUND));
+        // 비동기(선착순) 전용 쿠폰만 Redis에 재고를 올린다. 발급 요청 시 재고 키가 없으면 여기서 자동 적재하므로,
+        // 동기 쿠폰의 비동기 요청도 이 검증에서 거절된다 (과거에는 "소진"으로 잘못 응답하거나 재고를 올려 버렸다).
+        coupon.validateIssueType(Coupon.IssueType.ASYNC);
 
         String stockKey = COUPON_STOCK_KEY + couponId;
         Integer remainingStock = coupon.getRemainingQuantity();

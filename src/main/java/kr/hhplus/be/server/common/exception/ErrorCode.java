@@ -67,6 +67,8 @@ public enum ErrorCode {
     COUPON_ALREADY_USED("COUPON_ALREADY_USED", "이미 사용된 쿠폰입니다.", HttpStatus.CONFLICT),
     MINIMUM_ORDER_AMOUNT_NOT_MET("MINIMUM_ORDER_AMOUNT_NOT_MET", "최소 주문 금액을 만족하지 않습니다.", BAD_REQUEST),
     COUPON_NOT_APPLICABLE("COUPON_NOT_APPLICABLE", "적용할 수 없는 쿠폰입니다.", BAD_REQUEST),
+    // 쿠폰마다 발급 방식(동기·비동기)이 정해져 있다. 다른 경로로 요청하면 거절한다
+    COUPON_ISSUE_TYPE_MISMATCH("COUPON_ISSUE_TYPE_MISMATCH", "이 쿠폰은 요청한 방식으로 발급할 수 없습니다.", BAD_REQUEST),
     // 비동기 발급 요청 ID가 없음 (과거에는 IllegalArgumentException이라 400이었다)
     COUPON_REQUEST_NOT_FOUND("COUPON_REQUEST_NOT_FOUND", "쿠폰 발급 요청을 찾을 수 없습니다.", HttpStatus.NOT_FOUND);
 

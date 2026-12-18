@@ -111,6 +111,15 @@ public class TestDataHelper {
     /**
      * 선착순 쿠폰 생성 (제한된 수량)
      */
+    /**
+     * 비동기(선착순) 발급 전용 쿠폰. Redis 재고 적재·비동기 발급 요청은 이 쿠폰만 받는다.
+     */
+    public Coupon createLimitedAsyncCoupon(Integer totalQuantity) {
+        return couponRepository.save(new Coupon("비동기 선착순 쿠폰", Coupon.DiscountType.FIXED,
+                BigDecimal.valueOf(1000), totalQuantity, null, BigDecimal.ZERO,
+                LocalDateTime.now().plusDays(30), Coupon.IssueType.ASYNC));
+    }
+
     public Coupon createLimitedCoupon(Integer totalQuantity) {
         return createTestCoupon("선착순 쿠폰", Coupon.DiscountType.FIXED,
                 BigDecimal.valueOf(1000), totalQuantity,

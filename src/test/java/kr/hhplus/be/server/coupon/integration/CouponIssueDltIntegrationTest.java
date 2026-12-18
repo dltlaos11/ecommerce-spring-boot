@@ -43,7 +43,7 @@ class CouponIssueDltIntegrationTest {
     @DisplayName("DB 저장에 끝내 실패한 발급은 Redis 재고·발급 기록을 되돌리고, 다시 와도 재고를 두 번 늘리지 않는다")
     void DB_미저장_발급은_보상하고_재전달돼도_한_번만_되돌린다() {
         // Given: Redis에서 당첨 (재고 10 → 9, 발급 기록 추가)
-        Coupon coupon = testDataHelper.createLimitedCoupon(10);
+        Coupon coupon = testDataHelper.createLimitedAsyncCoupon(10);
         redisCouponService.initializeCouponStock(coupon.getId());
         long userId = UniqueIds.nextUserId();
         AsyncCouponIssueResponse response = redisCouponService.requestCouponIssueAsync(
@@ -72,7 +72,7 @@ class CouponIssueDltIntegrationTest {
     @DisplayName("DB에 이미 발급돼 있으면 보상하지 않고 요청 상태를 COMPLETED로 맞춘다")
     void DB에_발급돼_있으면_보상하지_않는다() {
         // Given: Redis 당첨 + DB에도 저장됨 (마지막 실패가 DB 커밋 이후에 난 경우)
-        Coupon coupon = testDataHelper.createLimitedCoupon(10);
+        Coupon coupon = testDataHelper.createLimitedAsyncCoupon(10);
         redisCouponService.initializeCouponStock(coupon.getId());
         long userId = UniqueIds.nextUserId();
         AsyncCouponIssueResponse response = redisCouponService.requestCouponIssueAsync(

@@ -29,7 +29,7 @@ class ErrorResponseCustomizerTest {
 
         assertThat(responses.keySet()).containsExactlyInAnyOrder("201", "400", "404", "409", "503");
         assertThat(exampleNames(responses.get("400")))
-                .containsExactlyInAnyOrder("INVALID_PARAMETER", "VALIDATION_ERROR", "COUPON_EXPIRED");
+                .containsExactlyInAnyOrder("INVALID_PARAMETER", "VALIDATION_ERROR", "COUPON_ISSUE_TYPE_MISMATCH", "COUPON_EXPIRED");
         assertThat(exampleNames(responses.get("404"))).containsExactly("COUPON_NOT_FOUND");
         assertThat(exampleNames(responses.get("409")))
                 .containsExactlyInAnyOrder("COUPON_EXHAUSTED", "COUPON_ALREADY_ISSUED");

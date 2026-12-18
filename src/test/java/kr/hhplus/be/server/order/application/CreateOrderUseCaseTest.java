@@ -19,9 +19,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import kr.hhplus.be.server.balance.exception.InsufficientBalanceException;
+import kr.hhplus.be.server.common.exception.BusinessException;
 import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.balance.service.BalanceService;
-import kr.hhplus.be.server.coupon.dto.CouponValidationResponse;
 import kr.hhplus.be.server.coupon.service.CouponService;
 import kr.hhplus.be.server.order.dto.CreateOrderRequest;
 import kr.hhplus.be.server.order.dto.OrderItemRequest;
@@ -128,11 +128,9 @@ class CreateOrderUseCaseTest {
                 new BigDecimal("75000"), 5, LocalDateTime.now());
         when(productService.getProduct(1L)).thenReturn(product);
 
-        // 쿠폰 검증 및 할인 Mock
-        CouponValidationResponse couponValidation = new CouponValidationResponse(
-                couponId, userId, true, new BigDecimal("15000"), new BigDecimal("135000"), null);
-        when(couponService.validateAndCalculateDiscount(userId, couponId, new BigDecimal("150000")))
-                .thenReturn(couponValidation);
+        // 쿠폰 할인 계산 Mock
+        when(couponService.calculateDiscountForOrder(userId, couponId, new BigDecimal("150000")))
+                .thenReturn(new BigDecimal("15000"));
 
         // 잔액 검증 Mock (할인된 금액으로)
 
@@ -157,7 +155,7 @@ class CreateOrderUseCaseTest {
         assertThat(response.finalAmount()).isEqualByComparingTo(new BigDecimal("135000"));
 
         // 쿠폰 워크플로우 검증
-        verify(couponService).validateAndCalculateDiscount(userId, couponId, new BigDecimal("150000"));
+        verify(couponService).calculateDiscountForOrder(userId, couponId, new BigDecimal("150000"));
         verify(balanceService).deductBalance(eq(userId), eq(new BigDecimal("135000")), anyString());
         verify(couponService).useCoupon(userId, couponId, new BigDecimal("150000"));
         verify(orderService).createOrderWithProductInfo(any(), any(), any(), any(), any(), any());
@@ -231,21 +229,19 @@ class CreateOrderUseCaseTest {
                 new BigDecimal("50000"), 10, LocalDateTime.now());
         when(productService.getProduct(1L)).thenReturn(product);
 
-        // 쿠폰 검증 실패
-        CouponValidationResponse couponValidation = new CouponValidationResponse(
-                couponId, userId, false, BigDecimal.ZERO, new BigDecimal("50000"),
-                "최소 주문 금액을 만족하지 않습니다");
-        when(couponService.validateAndCalculateDiscount(userId, couponId, new BigDecimal("50000")))
-                .thenReturn(couponValidation);
+        // 쿠폰을 쓸 수 없음: 이유별 예외가 그대로 전해진다 (과거에는 IllegalArgumentException 하나로 뭉쳐 400 INVALID_PARAMETER)
+        when(couponService.calculateDiscountForOrder(userId, couponId, new BigDecimal("50000")))
+                .thenThrow(new BusinessException(ErrorCode.MINIMUM_ORDER_AMOUNT_NOT_MET));
 
         // When & Then
         assertThatThrownBy(() -> createOrderUseCase.execute(new CreateOrderCommand(request)))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("쿠폰을 사용할 수 없습니다: 최소 주문 금액을 만족하지 않습니다");
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.MINIMUM_ORDER_AMOUNT_NOT_MET);
 
         // 쿠폰 검증에서 실패하므로 나머지는 호출되지 않음
         verify(productService).getProduct(1L); // 상품 정보는 한 번만 조회하고 재고 거절·금액 계산·주문 저장에 재사용
-        verify(couponService).validateAndCalculateDiscount(userId, couponId, new BigDecimal("50000"));
+        verify(couponService).calculateDiscountForOrder(userId, couponId, new BigDecimal("50000"));
         verifyNoMoreInteractions(balanceService, orderService);
     }
 

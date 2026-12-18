@@ -9,6 +9,8 @@ import java.time.LocalDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import kr.hhplus.be.server.common.exception.BusinessException;
+import kr.hhplus.be.server.common.exception.ErrorCode;
 import kr.hhplus.be.server.coupon.domain.Coupon.DiscountType;
 import kr.hhplus.be.server.coupon.exception.CouponExpiredException;
 
@@ -29,6 +31,34 @@ class CouponTest {
         Coupon coupon = coupon(DiscountType.PERCENTAGE, "10", null, "0", NEXT_WEEK);
 
         assertThat(coupon.calculateDiscountAmount(new BigDecimal("150000"))).isEqualByComparingTo("15000");
+    }
+
+    @Test
+    @DisplayName("정률 할인은 소수 둘째 자리로 맞추고 원 단위 아래는 버린다")
+    void 정률_할인_자릿수() {
+        Coupon coupon = coupon(DiscountType.PERCENTAGE, "15", null, "0", NEXT_WEEK);
+
+        // 150,000 × 15% = 22,500 → 과거에는 22500.0000(scale 4)으로 응답했다
+        assertThat(coupon.calculateDiscountAmount(new BigDecimal("150000.00")).scale()).isEqualTo(2);
+        // 33,333 × 15% = 4,999.95 → 버림
+        assertThat(coupon.calculateDiscountAmount(new BigDecimal("33333"))).isEqualByComparingTo("4999.95");
+    }
+
+    @Test
+    @DisplayName("발급 방식이 다른 경로로 요청하면 거절한다")
+    void 발급_방식_검증() {
+        Coupon syncCoupon = coupon(DiscountType.FIXED, "1000", null, "0", NEXT_WEEK);
+        Coupon asyncCoupon = new Coupon("비동기", DiscountType.FIXED, new BigDecimal("1000"), 10, null,
+                BigDecimal.ZERO, NEXT_WEEK, Coupon.IssueType.ASYNC);
+
+        syncCoupon.validateIssueType(Coupon.IssueType.SYNC);
+        asyncCoupon.validateIssueType(Coupon.IssueType.ASYNC);
+        assertThatThrownBy(() -> syncCoupon.validateIssueType(Coupon.IssueType.ASYNC))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.COUPON_ISSUE_TYPE_MISMATCH);
+        assertThatThrownBy(() -> asyncCoupon.validateIssueType(Coupon.IssueType.SYNC))
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.COUPON_ISSUE_TYPE_MISMATCH);
     }
 
     @Test
@@ -70,8 +100,10 @@ class CouponTest {
         Coupon coupon = coupon(DiscountType.PERCENTAGE, "10", null, "100000", NEXT_WEEK);
 
         assertThatThrownBy(() -> coupon.calculateDiscountAmount(new BigDecimal("99999")))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("최소 주문 금액");
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("최소 주문 금액")
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.MINIMUM_ORDER_AMOUNT_NOT_MET);
     }
 
     @Test
